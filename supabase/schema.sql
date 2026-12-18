@@ -193,6 +193,7 @@ CREATE OR REPLACE FUNCTION create_order_with_stock(
 ) RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_member RECORD;
@@ -214,12 +215,14 @@ BEGIN
     RAISE EXCEPTION 'السلة فارغة';
   END IF;
 
+  -- A supplied card is authoritative. Only a blank card allows phone lookup.
+  p_card_number := NULLIF(regexp_replace(p_card_number, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
   SELECT * INTO v_member
   FROM members
   WHERE status = 'approved'
     AND (
-      (p_card_number IS NOT NULL AND TRIM(p_card_number) <> '' AND card_number = TRIM(p_card_number))
-      OR phone = TRIM(p_customer_phone)
+      card_number = p_card_number
+      OR (p_card_number IS NULL AND phone = TRIM(p_customer_phone))
     )
   LIMIT 1;
 
@@ -236,7 +239,7 @@ BEGIN
     delivery_fee, notes, status
   ) VALUES (
     TRIM(p_customer_name), TRIM(p_customer_phone), COALESCE(TRIM(p_customer_address), ''),
-    v_member_id, COALESCE(v_member.card_number, NULLIF(TRIM(COALESCE(p_card_number, '')), '')), v_is_member,
+    v_member_id, v_member.card_number, v_is_member,
     COALESCE(v_delivery_fee, 0), COALESCE(p_notes, ''), 'pending'
   ) RETURNING id, order_number INTO v_order_id, v_order_number;
 
@@ -273,7 +276,7 @@ BEGIN
     'order_number', v_order_number,
     'customer_name', TRIM(p_customer_name),
     'customer_phone', TRIM(p_customer_phone),
-    'card_number', COALESCE(v_member.card_number, NULLIF(TRIM(COALESCE(p_card_number, '')), '')),
+    'card_number', v_member.card_number,
     'is_member_pricing', v_is_member,
     'subtotal', v_subtotal,
     'delivery_fee', COALESCE(v_delivery_fee, 0),
