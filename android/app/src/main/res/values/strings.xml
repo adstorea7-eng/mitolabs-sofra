@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Mitolabs - Sofra</string>
+    <string name="title_activity_main">Mitolabs - Sofra</string>
+    <string name="package_name">ly.com.mitolabs.sofra</string>
+    <string name="custom_url_scheme">ly.com.mitolabs.sofra</string>
+</resources>

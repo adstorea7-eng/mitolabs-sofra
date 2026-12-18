@@ -1,0 +1,7 @@
+name = "mitolabs-sofra"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-09-01"
+
+[vars]
+VITE_SUPABASE_URL = "https://mqrfrrpkyghwctehqzyp.supabase.co"
+VITE_SUPABASE_ANON_KEY = "sb_publishable_31lKn9akoLKAZRTB0jhhhQ_ROYrJ2vw"

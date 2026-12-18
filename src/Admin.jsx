@@ -1,0 +1,978 @@
+import React, { useState, useEffect } from "react";
+import {
+  ChartColumn,
+  Package,
+  ReceiptText,
+  Users,
+  Settings,
+  LogOut,
+  Lock,
+  Wallet,
+  AlertTriangle,
+  Plus,
+  Check,
+  X,
+  FileSpreadsheet,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import {
+  admin as sb,
+  check,
+  useRequest,
+  useLive,
+  useAction,
+  upload,
+} from "./api";
+import {
+  date,
+  money,
+  memberRow,
+  phone,
+  labels,
+  nextStatus,
+  statuses,
+  normalize,
+} from "./utils/values";
+import { Back, Brand, Busy, Field, Invoice, Modal, Notice, Status } from "./ui";
+import { MemberFields } from "./Checkout";
+const tabs = [
+  ["نظرة عامة", ChartColumn],
+  ["الطلبات", ReceiptText],
+  ["العضويات", Users],
+  ["المنتجات", Package],
+  ["الإعدادات", Settings],
+];
+function Login({ settings }) {
+  const { run, busy, error } = useAction();
+  return (
+    <main className="login">
+      <form
+        className="panel stack"
+        onSubmit={run((e) =>
+          check(
+            sb.auth.signInWithPassword(
+              Object.fromEntries(new FormData(e.currentTarget)),
+            ),
+          ),
+        )}
+      >
+        <Brand settings={settings} />
+        <h1>دخول الإدارة</h1>
+        <Field
+          label="البريد الإلكتروني"
+          name="email"
+          type="email"
+          autoComplete="username"
+          dir="ltr"
+        />
+        <Field
+          label="كلمة المرور"
+          type="password"
+          maxLength={200}
+          name="password"
+          autoComplete="current-password"
+          dir="ltr"
+        />
+        <Notice error={error} />
+        <button disabled={busy} className="primary">
+          <Lock />
+          تسجيل الدخول
+        </button>
+        <Back />
+      </form>
+    </main>
+  );
+}
+export default function Admin({ settings, refresh }) {
+  const [allowed, allow] = useState(null);
+  useEffect(() => {
+    const { data } = sb.auth.onAuthStateChange((_event, s) =>
+      allow(s?.user?.app_metadata?.store_admin === true),
+    );
+    return () => data.subscription.unsubscribe();
+  }, []);
+  if (allowed === null) return <Busy />;
+  return allowed ? (
+    <Dashboard settings={settings} refresh={refresh} />
+  ) : (
+    <Login settings={settings} />
+  );
+}
+function Dashboard({ settings, refresh }) {
+  const [page, go] = useState(0),
+    [revision, tick] = useState(0);
+  const stats = useRequest(() => check(sb.rpc("store_stats")), [], {});
+  const catalog = useRequest(
+    () =>
+      check(
+        sb
+          .from("products")
+          .select()
+          .order("created_at", { ascending: false })
+          .order("id"),
+      ),
+    [],
+    [],
+  );
+  function reload() {
+    tick((v) => v + 1);
+    stats.refresh();
+    catalog.refresh();
+    refresh();
+  }
+  useLive(sb, "orders,members,products,store_settings", reload, 45000);
+  const low = catalog.value.filter((i) => i.is_active && i.stock_quantity <= 5);
+  const numbers = [
+    ["المبيعات المكتملة", money(stats.value.sales || 0), Wallet, 1],
+    ["طلبات جديدة", stats.value.orders, ReceiptText, 1],
+    ["بطاقات للمراجعة", stats.value.members, Users, 2],
+    ["مخزون منخفض", stats.value.low, AlertTriangle, 3],
+  ];
+  return (
+    <div className="admin">
+      <header>
+        <div className="bar wrap">
+          <Brand settings={settings} />
+          <div className="actions">
+            <Back />
+            <button
+              className="icon"
+              aria-label="تسجيل الخروج"
+              onClick={() => sb.auth.signOut({ scope: "local" })}
+            >
+              <LogOut />
+            </button>
+          </div>
+        </div>
+      </header>
+      <main className="wrap stack">
+        <div className="bar">
+          <h1>لوحة التحكم</h1>
+          <button className="icon" aria-label="تحديث" onClick={reload}>
+            <RefreshCw />
+          </button>
+        </div>
+        <div className="filters">
+          {tabs.map(([t, Icon], i) => (
+            <button
+              className={page === i ? "chosen" : ""}
+              key={t}
+              onClick={() => go(i)}
+            >
+              <Icon />
+              {t}
+            </button>
+          ))}
+        </div>
+        <Notice error={stats.error || catalog.error} />
+        {!page && (
+          <>
+            <div className="metrics">
+              {numbers.map(([title, n, Icon, p]) => (
+                <button className="panel" key={title} onClick={() => go(p)}>
+                  <Icon />
+                  <p>{title}</p>
+                  <h2>{n ?? "—"}</h2>
+                </button>
+              ))}
+            </div>
+            {low.length > 0 && (
+              <div className="panel stack">
+                <h2>أصناف تحتاج للتوريد</h2>
+                {low.map((p) => (
+                  <div className="bar" key={p.id}>
+                    {p.name}
+                    <span className="badge rejected">
+                      {p.stock_quantity || "نفد"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+        {page <= 1 && (
+          <AdminOrders
+            key={page}
+            overview={!page}
+            settings={settings}
+            revision={revision}
+            reload={reload}
+          />
+        )}
+        {page === 2 && <Members revision={revision} reload={reload} />}
+        {page === 3 && <Products rows={catalog.value} reload={reload} />}
+        {page === 4 && <Preferences settings={settings} reload={reload} />}
+      </main>
+    </div>
+  );
+}
+function Pager({ page, total, setPage, size }) {
+  return total > size ? (
+    <div className="actions justify-center">
+      <button
+        className="icon"
+        disabled={!page}
+        onClick={() => setPage(page - 1)}
+      >
+        <ChevronRight />
+      </button>
+      {page + 1} / {Math.ceil(total / size)}
+      <button
+        disabled={(page + 1) * size >= total}
+        className="icon"
+        onClick={() => setPage(page + 1)}
+      >
+        <ChevronLeft />
+      </button>
+    </div>
+  ) : null;
+}
+function AdminOrders({ overview, settings, revision, reload }) {
+  const [filter, setFilter] = useState(""),
+    [page, setPage] = useState(0),
+    [invoice, setInvoice] = useState(null);
+  const { busy, run, error } = useAction(),
+    size = overview ? 5 : 20;
+  const orders = useRequest(
+    async () => {
+      let q = sb
+        .from("orders")
+        .select("*,items:order_items(*)", { count: "exact" })
+        .order("created_at", { ascending: false })
+        .range(page * size, (page + 1) * size - 1);
+      if (filter) q = q.eq("status", filter);
+      const { data, count, error } = await q;
+      if (error) throw error;
+      return { data, count };
+    },
+    [revision, page, filter],
+    { data: [], count: 0 },
+  );
+  function change(o, cancel) {
+    return run(async () => {
+      if (cancel) {
+        if (!confirm("إلغاء الطلب وإرجاع جميع المنتجات للمخزون؟")) return;
+        await check(
+          sb.rpc("cancel_order_restore_stock", {
+            p_order_id: o.id,
+            p_by_customer: false,
+          }),
+        );
+      } else
+        await check(
+          sb
+            .from("orders")
+            .update({
+              status: nextStatus[o.status],
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", o.id)
+            .eq("status", o.status)
+            .select("id")
+            .single(),
+        );
+      reload();
+    });
+  }
+  return (
+    <section className="stack">
+      <div className="bar">
+        <h2>
+          {overview ? "أحدث الطلبات" : "الطلبات (" + orders.value.count + ")"}
+        </h2>
+        {!overview && (
+          <select
+            className="fit"
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              setPage(0);
+            }}
+          >
+            <option value="">كل الحالات</option>
+            {statuses.map((k) => (
+              <option key={k} value={k}>
+                {labels[k]}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <Notice error={error || orders.error} />
+      {orders.loading ? (
+        <Busy />
+      ) : !orders.value.data.length ? (
+        <div className="empty panel">
+          <ReceiptText />
+          لا توجد طلبات هنا
+        </div>
+      ) : (
+        orders.value.data.map((o) => (
+          <article key={o.id} className="panel stack">
+            <div className="bar">
+              <strong>
+                #{o.order_number} • {o.customer_name}
+              </strong>
+              <Status value={o.status} />
+            </div>
+            <div className="actions">
+              <small>{date(o.created_at)}</small>
+              <a dir="ltr" href={"tel:" + o.customer_phone}>
+                {o.customer_phone}
+              </a>
+              <span className="badge">
+                {o.is_member_pricing ? "عضو موثّق" : "زبون عادي"}
+              </span>
+              <span>البطاقة • {o.card_number || "—"}</span>
+            </div>
+            <p>
+              {o.customer_address} {o.notes && " • " + o.notes}
+            </p>
+            <div className="actions">
+              <strong className="me-auto">{money(o.total_amount)}</strong>
+              <button className="outline" onClick={() => setInvoice(o)}>
+                الفاتورة والطباعة
+              </button>
+              {nextStatus[o.status] && (
+                <>
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={change(o, false)}
+                  >
+                    تحديث إلى «{labels[nextStatus[o.status]]}»
+                  </button>
+                  <button
+                    disabled={busy}
+                    className="danger"
+                    onClick={change(o, true)}
+                  >
+                    إلغاء الطلب
+                  </button>
+                </>
+              )}
+            </div>
+          </article>
+        ))
+      )}
+      {!overview && (
+        <Pager
+          page={page}
+          setPage={setPage}
+          total={orders.value.count}
+          size={size}
+        />
+      )}
+      {invoice && (
+        <Invoice
+          order={invoice}
+          settings={settings}
+          close={() => setInvoice(null)}
+        />
+      )}
+    </section>
+  );
+}
+function CardImage({ path }) {
+  const result = useRequest(
+    () =>
+      check(sb.storage.from("membership-cards").createSignedUrl(path, 1800)),
+    [path],
+  );
+  return result.error ? (
+    <Notice error="تعذّر فتح صورة البطاقة" />
+  ) : result.value ? (
+    <a href={result.value.signedUrl} target="_blank" rel="noreferrer">
+      <img
+        className="card-scan"
+        alt="صورة بطاقة الخصم"
+        src={result.value.signedUrl}
+      />
+    </a>
+  ) : (
+    <Busy />
+  );
+}
+async function importList(file) {
+  if (!file?.size || file.size > 5000000)
+    throw Error("اختر ملفًا بحجم أقل من 5 ميغابايت");
+  let rows;
+  if (file.name.toLowerCase().endsWith(".csv")) {
+    const { default: Papa } = await import("papaparse");
+    rows = Papa.parse(await file.text(), { skipEmptyLines: "greedy" }).data;
+  } else {
+    const { readSheet } = await import("read-excel-file/browser");
+    rows = await readSheet(file);
+  }
+  const headers = (rows.shift() || []).map((h) =>
+    String(h).toLowerCase().trim(),
+  );
+  const cols = [
+    ["full_name", "name", "الاسم", "الاسم الكامل"],
+    ["phone", "الهاتف", "رقم الهاتف"],
+    ["card_number", "البطاقة", "رقم البطاقة"],
+  ].map((keys) => headers.findIndex((h) => keys.includes(h)));
+  if (cols.includes(-1))
+    throw Error("لم نجد الأعمدة الثلاثة المطلوبة. استخدم النموذج المرفق.");
+  const result = [],
+    phones = new Set(),
+    cards = new Set();
+  rows.forEach((r, i) => {
+    if (r.every((v) => v == null || v === "")) return;
+    try {
+      const row = memberRow(...cols.map((j) => r[j]));
+      if (phones.has(row.phone) || cards.has(row.card_number))
+        throw Error("رقم هاتف أو بطاقة مكرر");
+      phones.add(row.phone);
+      cards.add(row.card_number);
+      result.push({
+        ...row,
+        status: "approved",
+        reviewed_at: new Date().toISOString(),
+      });
+    } catch (e) {
+      throw Error("الصف " + (i + 2) + " • " + e.message);
+    }
+  });
+  if (!result.length) throw Error("الملف لا يحتوي بيانات");
+  return result;
+}
+function Members({ revision, reload }) {
+  const [pending, setPending] = useState(true),
+    [term, search] = useState(""),
+    [page, setPage] = useState(0),
+    [modal, show] = useState(""),
+    [query, setQuery] = useState(""),
+    [ok, success] = useState("");
+  const { busy, run, error, setError } = useAction(),
+    size = pending ? 8 : 40;
+  useEffect(() => {
+    const id = setTimeout(() => {
+      setPage(0);
+      setQuery(term.replace(/[^\p{L}\p{N} -]/gu, "").trim());
+    }, 250);
+    return () => clearTimeout(id);
+  }, [term]);
+  const members = useRequest(
+    async () => {
+      let q = sb
+        .from("members")
+        .select("*", { count: "exact" })
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(page * size, (page + 1) * size - 1);
+      if (pending) q = q.eq("status", "pending");
+      if (query)
+        q = q.or(
+          "full_name.ilike.%" +
+            query +
+            "%,phone.ilike.%" +
+            query +
+            "%,card_number.ilike.%" +
+            query +
+            "%",
+        );
+      const { data, count, error } = await q;
+      if (error) throw error;
+      return { data, count };
+    },
+    [page, query, pending, revision],
+    { data: [], count: 0 },
+  );
+  function change(id, status) {
+    return run(async () => {
+      await check(
+        sb
+          .from("members")
+          .update({ status, reviewed_at: new Date().toISOString() })
+          .eq("id", id),
+      );
+      success("تم تحديث حالة العضوية");
+      reload();
+    });
+  }
+  function open(s) {
+    setError("");
+    show(s);
+    success("");
+  }
+  const add = run(async (e) => {
+    const f = Object.fromEntries(new FormData(e.currentTarget));
+    const rows =
+      modal === "manual"
+        ? [
+            {
+              ...memberRow(f.full_name, f.phone, f.card_number),
+              status: "approved",
+              reviewed_at: new Date().toISOString(),
+            },
+          ]
+        : await importList(f.file);
+    if (
+      modal === "import" &&
+      !confirm(
+        "إضافة واعتماد " +
+          rows.length +
+          " عضوية؟ إذا تكرر رقم مسجل فلن تُحفظ أي إضافة.",
+      )
+    )
+      return;
+    await check(sb.from("members").insert(rows));
+    success("تمت إضافة " + rows.length + " عضوية");
+    setPending(false);
+    show("");
+    search("");
+    setPage(0);
+    reload();
+  });
+  return (
+    <>
+      <div className="actions">
+        <button className="primary" onClick={() => open("manual")}>
+          <Plus />
+          إضافة عضو
+        </button>
+        <button className="outline" onClick={() => open("import")}>
+          <FileSpreadsheet />
+          استيراد Excel / CSV
+        </button>
+      </div>
+      <div className="tabs">
+        {["طلبات التوثيق المعلقة", "جميع الأعضاء"].map((t, i) => (
+          <button
+            key={t}
+            className={pending === !i ? "active" : ""}
+            onClick={() => {
+              setPage(0);
+              setPending(!i);
+            }}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+      <div className="bar">
+        <input
+          type="search"
+          placeholder="بحث بالاسم أو الهاتف أو رقم البطاقة"
+          value={term}
+          onChange={(e) => search(e.target.value)}
+        />
+        <b>{members.value.count}</b>
+      </div>
+      <Notice error={members.error || (!modal && error)} ok={ok} />
+      {members.loading ? (
+        <Busy />
+      ) : !members.value.data.length ? (
+        <div className="empty panel">لا توجد عضويات هنا</div>
+      ) : (
+        <div className={pending ? "reviews" : "stack"}>
+          {members.value.data.map((m) => (
+            <div key={m.id} className="panel stack">
+              <div className="bar">
+                <strong>{m.full_name}</strong>
+                <Status value={m.status} />
+              </div>
+              <div className="actions">
+                <b dir="ltr">{m.phone}</b> • بطاقة {m.card_number}
+              </div>
+              {m.status === "pending" && m.card_image_url && (
+                <CardImage path={m.card_image_url} />
+              )}
+              <div className="actions">
+                {m.status !== "approved" && (
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={change(m.id, "approved")}
+                  >
+                    <Check />
+                    {m.status === "pending" ? "اعتماد" : "تفعيل"}
+                  </button>
+                )}
+                {m.status === "pending" ? (
+                  <button
+                    className="danger"
+                    disabled={busy}
+                    onClick={change(m.id, "rejected")}
+                  >
+                    <X />
+                    رفض
+                  </button>
+                ) : (
+                  m.status === "approved" && (
+                    <button
+                      className="danger"
+                      disabled={busy}
+                      onClick={change(m.id, "suspended")}
+                    >
+                      إيقاف العضوية
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <Pager
+        page={page}
+        setPage={setPage}
+        total={members.value.count}
+        size={size}
+      />
+      {modal && (
+        <Modal
+          title={
+            modal === "manual" ? "إضافة عضو معتمد" : "استيراد أعضاء معتمدين"
+          }
+          close={() => open("")}
+        >
+          <form className="stack" onSubmit={add}>
+            {modal === "manual" ? (
+              <MemberFields />
+            ) : (
+              <>
+                <p>
+                  استخدم أعمدة الاسم الكامل، رقم الهاتف، رقم البطاقة. احفظ أرقام
+                  البطاقات كنص للاحتفاظ بالأصفار في البداية.
+                </p>
+                <a className="subtle" download href="/members.csv">
+                  تنزيل نموذج CSV
+                </a>
+                <Field
+                  label="ملف الأعضاء"
+                  type="file"
+                  name="file"
+                  accept=".xlsx,.csv"
+                />
+              </>
+            )}
+            <Notice error={error} />
+            <button className="primary" disabled={busy}>
+              إضافة واعتماد
+            </button>
+          </form>
+        </Modal>
+      )}
+    </>
+  );
+}
+const fields = [
+  ["regular_price", "السعر العادي"],
+  ["member_price", "سعر العضو"],
+  ["stock_quantity", "المخزون"],
+];
+function Prices({ p }) {
+  return fields.map(([k, t]) => (
+    <Field
+      key={k}
+      label={t}
+      type="number"
+      min={0}
+      step={k === "stock_quantity" ? 1 : "0.01"}
+      name={k}
+      defaultValue={p[k] ?? 0}
+    />
+  ));
+}
+function Bulk({ initial, close, reload }) {
+  const [snapshot] = useState(initial),
+    { run, error, busy } = useAction();
+  const save = run(async (e) => {
+    const values = new FormData(e.currentTarget),
+      changes = [];
+    for (const p of snapshot) {
+      const row = Object.fromEntries(
+        fields.map(([k]) => [k, Number(values.get(k + p.id))]),
+      );
+      if (fields.some(([k]) => row[k] !== Number(p[k])))
+        changes.push({
+          id: p.id,
+          ...row,
+          prior_stock: p.stock_quantity,
+          prior_regular: p.regular_price,
+          prior_member: p.member_price,
+        });
+    }
+    if (changes.length) await check(sb.rpc("bulk_products", { changes }));
+    reload();
+    close("تم حفظ التعديل السريع");
+  });
+  return (
+    <Modal title="التعديل السريع" close={() => close("")} wide>
+      <form className="stack" onSubmit={save}>
+        <p>جميع المنتجات • {snapshot.length} سجلًا، بما فيها المنتجات المخفية</p>
+        <div className="scroll">
+          <table className="bulk">
+            <thead>
+              <tr>
+                <th>المنتج</th>
+                {fields.map(([k, t]) => (
+                  <th key={k}>{t}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {snapshot.map((p) => (
+                <tr key={p.id}>
+                  <td>
+                    {p.name}
+                    {!p.is_active && " • مخفي"}
+                  </td>
+                  {fields.map(([k, t]) => (
+                    <td key={k}>
+                      <input
+                        aria-label={t + " " + p.name}
+                        name={k + p.id}
+                        type="number"
+                        min={0}
+                        step={k === "stock_quantity" ? 1 : "0.01"}
+                        defaultValue={p[k]}
+                        required
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Notice error={error} />
+        <button disabled={busy} className="primary">
+          حفظ جميع التعديلات
+        </button>
+      </form>
+    </Modal>
+  );
+}
+function Products({ rows, reload }) {
+  const [p, edit] = useState(null),
+    [term, search] = useState(""),
+    [bulk, open] = useState(false),
+    [ok, success] = useState("");
+  const { busy, error, run, setError } = useAction();
+  const save = run(async (e) => {
+    const { picture, visible, ...values } = Object.fromEntries(
+      new FormData(e.currentTarget),
+    );
+    const image_url = picture.size ? await upload(picture) : p.image_url;
+    const record = {
+      ...values,
+      image_url,
+      is_active: !!visible,
+      updated_at: new Date().toISOString(),
+    };
+    if (p.id) {
+      const result = await check(
+        sb
+          .from("products")
+          .update(record)
+          .eq("id", p.id)
+          .eq("stock_quantity", p.stock_quantity)
+          .eq("updated_at", p.updated_at)
+          .select("id"),
+      );
+      if (!result.length)
+        throw Error("تغيّرت بيانات المنتج. افتحه مجددًا للتعديل.");
+    } else await check(sb.from("products").insert(record));
+    edit(null);
+    success("تم حفظ المنتج");
+    reload();
+  });
+  const remove = (row) =>
+    run(async () => {
+      if (!confirm("حذف " + row.name + "؟")) return;
+      await check(sb.from("products").delete().eq("id", row.id));
+      success("تم حذف المنتج");
+      reload();
+    });
+  function start(item) {
+    edit(item);
+    setError("");
+    success("");
+  }
+  return (
+    <>
+      <div className="actions">
+        <button className="primary" onClick={() => start({ is_active: true })}>
+          <Plus />
+          إضافة منتج
+        </button>
+        <button className="outline" onClick={() => open(true)}>
+          التعديل السريع
+        </button>
+      </div>
+      <input
+        type="search"
+        placeholder="ابحث في المخزون"
+        value={term}
+        onChange={(e) => search(e.target.value)}
+      />
+      <Notice error={!p && error} ok={ok} />
+      <div className="inventory">
+        {rows
+          .filter((i) =>
+            normalize(i.name + " " + i.category).includes(normalize(term)),
+          )
+          .map((i) => (
+            <div key={i.id} className="panel bar">
+              <img src={i.image_url} alt="" loading="lazy" />
+              <div className="grow">
+                <strong>{i.name}</strong>
+                <p>
+                  {i.is_active ? "المخزون " + i.stock_quantity : "مخفي"} •{" "}
+                  {money(i.regular_price)} / {money(i.member_price)}
+                </p>
+              </div>
+              <button
+                className="icon"
+                aria-label="تعديل"
+                onClick={() => start(i)}
+              >
+                <Pencil />
+              </button>
+              <button
+                className="icon liked"
+                aria-label="حذف"
+                disabled={busy}
+                onClick={remove(i)}
+              >
+                <Trash2 />
+              </button>
+            </div>
+          ))}
+      </div>
+      {bulk && (
+        <Bulk
+          initial={rows}
+          close={(s) => {
+            open(false);
+            success(s);
+          }}
+          reload={reload}
+        />
+      )}
+      {p && (
+        <Modal
+          title={p.id ? "تعديل المنتج" : "إضافة منتج"}
+          close={() => edit(null)}
+        >
+          <form className="stack" onSubmit={save}>
+            <Field label="الاسم والوزن" name="name" defaultValue={p.name} />
+            <Field
+              label="التصنيف"
+              name="category"
+              list="categories"
+              defaultValue={p.category}
+            />
+            <datalist id="categories">
+              {[...new Set(rows.map((r) => r.category))].map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </datalist>
+            <Field
+              label="الوصف"
+              name="description"
+              defaultValue={p.description}
+              required={false}
+              maxLength={400}
+            />
+            <Field
+              label="صورة المنتج"
+              type="file"
+              name="picture"
+              required={!p.id}
+              accept="image/jpeg,image/webp,image/png"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <Prices p={p} />
+            </div>
+            <label className="actions">
+              <input
+                type="checkbox"
+                defaultChecked={p.is_active}
+                name="visible"
+              />
+              إظهار في المتجر
+            </label>
+            <Notice error={error} />
+            <button disabled={busy} className="primary">
+              حفظ المنتج
+            </button>
+          </form>
+        </Modal>
+      )}
+    </>
+  );
+}
+function Preferences({ settings: s, reload }) {
+  const { run, error, busy } = useAction(),
+    [ok, saved] = useState("");
+  return (
+    <form
+      className="panel stack"
+      onSubmit={run(async (e) => {
+        saved("");
+        const { logo, ...data } = Object.fromEntries(
+          new FormData(e.currentTarget),
+        );
+        if (logo.size) data.logo_url = await upload(logo);
+        data.whatsapp_number = phone(data.whatsapp_number).replace(/^0/, "218");
+        await check(
+          sb
+            .from("store_settings")
+            .update({ ...data, updated_at: new Date().toISOString() })
+            .eq("id", 1)
+            .select()
+            .single(),
+        );
+        saved("تم تحديث إعدادات المتجر");
+        reload();
+      })}
+    >
+      <h2>إعدادات المتجر</h2>
+      <Field
+        label="اسم الشركة"
+        name="company_name"
+        defaultValue={s.company_name}
+      />
+      <Field
+        label="اسم العلامة التجارية"
+        name="brand_name"
+        defaultValue={s.brand_name}
+      />
+      <Field
+        label="رفع شعار جديد"
+        type="file"
+        name="logo"
+        required={false}
+        accept="image/jpeg,image/webp,image/png"
+      />
+      <Field
+        label="رقم واتساب مع مفتاح الدولة"
+        dir="ltr"
+        type="tel"
+        name="whatsapp_number"
+        defaultValue={s.whatsapp_number}
+      />
+      <Field
+        label="رسوم التوصيل بالدينار الليبي"
+        name="delivery_fee"
+        type="number"
+        step="0.01"
+        min="0"
+        defaultValue={s.delivery_fee}
+      />
+      <Notice error={error} ok={ok} />
+      <button disabled={busy} className="primary">
+        حفظ الإعدادات
+      </button>
+    </form>
+  );
+}
