@@ -6,8 +6,10 @@ CREATE TABLE IF NOT EXISTS store_settings (
   company_name TEXT NOT NULL DEFAULT 'شركة الروافد العالمية الحديثة',
   brand_name TEXT NOT NULL DEFAULT 'Mitolabs - Sofra',
   logo_url TEXT DEFAULT '',
-  whatsapp_number TEXT DEFAULT '218948111323',
+  whatsapp_number TEXT DEFAULT '218935806964',
   delivery_fee NUMERIC(10,2) NOT NULL DEFAULT 0,
+  telegram_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  telegram_chat_id TEXT NOT NULL DEFAULT '',
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 INSERT INTO store_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;

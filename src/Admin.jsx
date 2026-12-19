@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Pencil,
   Trash2,
+  Send,
 } from "lucide-react";
 import {
   admin as sb,
@@ -26,6 +27,7 @@ import {
   useLive,
   useAction,
   upload,
+  adminTelegram,
 } from "./api";
 import {
   date,
@@ -913,7 +915,52 @@ function Products({ rows, reload }) {
 }
 function Preferences({ settings: s, reload }) {
   const { run, error, busy } = useAction(),
-    [ok, saved] = useState("");
+    [ok, saved] = useState(""),
+    [tgEnabled, setTgEnabled] = useState(s.telegram_enabled ?? true),
+    [tgChatId, setTgChatId] = useState(s.telegram_chat_id || ""),
+    [tgBusy, setTgBusy] = useState(""),
+    [tgMsg, setTgMsg] = useState({ ok: "", error: "", botUrl: "" });
+
+  useEffect(() => {
+    setTgEnabled(s.telegram_enabled ?? true);
+    setTgChatId(s.telegram_chat_id || "");
+  }, [s.telegram_enabled, s.telegram_chat_id]);
+
+  async function runTelegram(action) {
+    setTgBusy(action);
+    setTgMsg({ ok: "", error: "", botUrl: "" });
+    try {
+      const payload =
+        action === "test"
+          ? { action: "test", chat_id: tgChatId.trim() }
+          : { action: "fetch_chat_id" };
+      const res = await adminTelegram(payload);
+      if (action === "fetch_chat_id") {
+        setTgChatId(res.chat_id);
+        setTgMsg({
+          ok: `تم الربط التلقائي بنجاح (${res.chat_name || res.chat_id}) وحُفظ Chat ID.`,
+          error: "",
+          botUrl: res.bot_url || "",
+        });
+        reload();
+      } else {
+        setTgMsg({
+          ok: "تم إرسال الإشعار التجريبي على التلجرام بنجاح.",
+          error: "",
+          botUrl: res.bot_url || "",
+        });
+      }
+    } catch (e) {
+      setTgMsg({
+        ok: "",
+        error: e.message || "تعذّر تنفيذ إجراء التلجرام",
+        botUrl: e.bot_url || "",
+      });
+    } finally {
+      setTgBusy("");
+    }
+  }
+
   return (
     <form
       className="panel stack"
@@ -924,6 +971,8 @@ function Preferences({ settings: s, reload }) {
         );
         if (logo.size) data.logo_url = await upload(logo);
         data.whatsapp_number = phone(data.whatsapp_number).replace(/^0/, "218");
+        data.telegram_enabled = !!tgEnabled;
+        data.telegram_chat_id = tgChatId.trim();
         await check(
           sb
             .from("store_settings")
@@ -969,6 +1018,62 @@ function Preferences({ settings: s, reload }) {
         min="0"
         defaultValue={s.delivery_fee}
       />
+      <section className="update-box stack">
+        <h3>إشعارات التلجرام</h3>
+        <label className="actions">
+          <input
+            type="checkbox"
+            checked={tgEnabled}
+            onChange={(e) => setTgEnabled(e.target.checked)}
+          />
+          تفعيل إشعارات التلجرام للطلبات وتوثيق البطاقات
+        </label>
+        <Field
+          label="Chat ID"
+          dir="ltr"
+          name="telegram_chat_id"
+          required={false}
+          maxLength={64}
+          placeholder="اضغط «ربط تلقائي» بعد فتح البوت والضغط على Start"
+          value={tgChatId}
+          onChange={(e) => setTgChatId(e.target.value)}
+        />
+        <div className="actions">
+          <button
+            type="button"
+            className="outline"
+            disabled={!!tgBusy || busy}
+            onClick={() => runTelegram("fetch_chat_id")}
+          >
+            <RefreshCw />
+            {tgBusy === "fetch_chat_id" ? "جارٍ الربط…" : "ربط تلقائي"}
+          </button>
+          <button
+            type="button"
+            className="outline"
+            disabled={!!tgBusy || busy}
+            onClick={() => runTelegram("test")}
+          >
+            <Send />
+            {tgBusy === "test" ? "جارٍ الإرسال…" : "إرسال إشعار تجريبي"}
+          </button>
+        </div>
+        <Notice error={tgMsg.error} ok={tgMsg.ok} />
+        {tgMsg.botUrl && (
+          <small>
+            رابط البوت:{" "}
+            <a
+              className="subtle"
+              href={tgMsg.botUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              dir="ltr"
+            >
+              {tgMsg.botUrl}
+            </a>
+          </small>
+        )}
+      </section>
       <Notice error={error} ok={ok} />
       <button disabled={busy} className="primary">
         حفظ الإعدادات

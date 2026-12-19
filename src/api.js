@@ -23,6 +23,39 @@ export const check = async (query) => {
   return data;
 };
 export const rpc = (name, params) => check(db.rpc(name, params));
+export function notifyTelegram(payload) {
+  try {
+    db.functions
+      .invoke("send-telegram-notification", { body: payload })
+      .catch(() => {});
+  } catch {}
+}
+export async function adminTelegram(payload) {
+  if (!admin) throw Error("تعذّر الاتصال بجلسة الإدارة");
+  const { data: sessionData } = await admin.auth.getSession();
+  const token = sessionData?.session?.access_token;
+  if (!token) throw Error("أعد تسجيل الدخول إلى لوحة التحكم");
+  const res = await fetch(`${url}/functions/v1/send-telegram-notification`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {}
+  if (!res.ok || !data?.ok) {
+    const err = Error(data?.error || "تعذّر تنفيذ إجراء التلجرام");
+    err.bot_url = data?.bot_url || "";
+    err.bot_username = data?.bot_username || "";
+    throw err;
+  }
+  return data;
+}
 export async function lookup(id) {
   const value = digits(id);
   let result = await rpc("verify_member_lookup", { p_identifier: value });

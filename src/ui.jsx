@@ -16,7 +16,9 @@ export const defaults = {
   company_name: "شركة الروافد العالمية الحديثة",
   brand_name: "Mitolabs - Sofra",
   delivery_fee: 0,
-  whatsapp_number: "218948111323",
+  whatsapp_number: "218935806964",
+  telegram_enabled: true,
+  telegram_chat_id: "",
 };
 export function Brand({ settings: s = defaults }) {
   return (

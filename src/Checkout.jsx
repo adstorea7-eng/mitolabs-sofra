@@ -1,6 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { CheckCircle2, IdCard, ShoppingBasket, ArrowLeft } from "lucide-react";
-import { db, lookup, rpc, check, useAction, upload, message } from "./api";
+import {
+  db,
+  lookup,
+  rpc,
+  check,
+  useAction,
+  upload,
+  message,
+  notifyTelegram,
+} from "./api";
 import { Modal, Notice, Field, Stepper, Totals } from "./ui";
 import {
   price,
@@ -34,6 +43,11 @@ export function Membership({ member, onChange, close }) {
           .from("members")
           .insert({ ...row, status: "pending", card_image_url: url }),
       );
+      notifyTelegram({
+        action: "new_member",
+        card_number: row.card_number,
+        phone: row.phone,
+      });
       setDone(true);
     } else {
       const m = await lookup(f.id);
@@ -334,6 +348,7 @@ export function Basket({
       p_notes: f.notes.trim(),
       p_items,
     });
+    notifyTelegram({ action: "new_order", order_id: order.order_id });
     onOrder({
       ...order,
       customer_address: f.address.trim(),
