@@ -25,11 +25,15 @@ import {
   MessageCircle,
   X,
   ReceiptText,
+  RefreshCw,
   Store as Shop,
 } from "lucide-react";
+import { Capacitor } from "@capacitor/core";
 import { db, lookup, check, useRequest, useLive } from "./api";
 import { Brand, Busy, Notice, Stepper, Modal, Invoice, defaults } from "./ui";
 import { Membership, Basket } from "./Checkout";
+import { UpdateModal } from "./UpdateModal";
+import { APP_VERSION, checkForAppUpdate } from "./utils/updater";
 import { money, price, normalize, stockCart, readLocal } from "./utils/values";
 import gallery from "./gallery.json";
 const Admin = lazy(() => import("./Admin")),
@@ -152,7 +156,39 @@ function Store({ items, settings, refresh, loading, error }) {
     [q, setQ] = useState(""),
     [favoriteOnly, setOnly] = useState(false),
     [sort, setSort] = useState("default");
-  const [warn, setWarn] = useState("");
+  const [warn, setWarn] = useState(""),
+    [updateState, setUpdateState] = useState(null);
+  async function checkUpdatesManual() {
+    setUpdateState({ status: "checking", info: null, error: "" });
+    try {
+      const info = await checkForAppUpdate();
+      setUpdateState({
+        status: info.hasUpdate ? "available" : "up_to_date",
+        info,
+        error: "",
+      });
+    } catch {
+      setUpdateState({
+        status: "error",
+        info: null,
+        error:
+          "تعذّر التحقق من التحديثات الآن. تأكد من اتصال الإنترنت وحاول مرة أخرى.",
+      });
+    }
+  }
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    checkForAppUpdate()
+      .then((info) => {
+        if (active && info.hasUpdate)
+          setUpdateState({ status: "available", info, error: "" });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   async function sync() {
     if (member) {
       try {
@@ -273,6 +309,15 @@ function Store({ items, settings, refresh, loading, error }) {
           </div>
           <div className="head-links">
             {orderLink}
+            <button
+              type="button"
+              className="nav-link"
+              onClick={checkUpdatesManual}
+              title="التحقق من التحديثات"
+            >
+              <RefreshCw />
+              التحقق من التحديثات
+            </button>
             <button
               title="المفضلة"
               aria-label="المفضلة"
@@ -412,22 +457,45 @@ function Store({ items, settings, refresh, loading, error }) {
           <IdCard />
           العضوية
         </button>
+        <button
+          type="button"
+          className="nav-link"
+          onClick={checkUpdatesManual}
+        >
+          <RefreshCw />
+          التحديثات
+        </button>
         {cartButton}
       </nav>
       <footer className="wrap bar">
         <span>
           © {new Date().getFullYear()} {settings.company_name}
         </span>
-        <a
-          className="subtle"
-          href={"https://wa.me/" + settings.whatsapp_number.replace(/\D/g, "")}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <MessageCircle />
-          تواصل معنا
-        </a>
+        <div className="actions">
+          <button
+            type="button"
+            className="subtle"
+            onClick={checkUpdatesManual}
+          >
+            <RefreshCw size={16} />
+            التحقق من التحديثات (v{APP_VERSION})
+          </button>
+          <a
+            className="subtle"
+            href={"https://wa.me/" + settings.whatsapp_number.replace(/\D/g, "")}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <MessageCircle />
+            تواصل معنا
+          </a>
+        </div>
       </footer>
+      <UpdateModal
+        state={updateState}
+        onClose={() => setUpdateState(null)}
+        onRetry={checkUpdatesManual}
+      />
       {modal === "member" && (
         <Membership member={member} onChange={updateMember} close={close} />
       )}

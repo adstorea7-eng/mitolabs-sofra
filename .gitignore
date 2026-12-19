@@ -7,6 +7,9 @@ supabase/.temp/
 *.log
 *.jks
 *.keystore
+keystore.properties
+*-signing.txt
+signing/
 *.apk
 *.aab
 *.xml.bak

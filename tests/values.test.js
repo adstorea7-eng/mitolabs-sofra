@@ -6,7 +6,13 @@ import {
   price,
   stockCart,
   itemList,
+  INVALID_CARD_MESSAGE,
+  resolveCheckoutPricing,
 } from "../src/utils/values.js";
+import {
+  compareVersions,
+  parseReleasePayload,
+} from "../src/utils/updater.js";
 test("Libyan phone formats and spreadsheet numbers", () => {
   for (const raw of [
     "+218 91 123 4567",
@@ -35,4 +41,113 @@ test("membership selects the correct price", () => {
   const i = { regular_price: 5, member_price: 3.5 };
   assert.equal(price(i, null), 5);
   assert.equal(price(i, true), 3.5);
+});
+test("checkout pricing matches Supabase card-priority rules", () => {
+  // Fake or unapproved card shows warning and uses regular pricing even when phone is approved
+  for (const result of [
+    { found: false },
+    { found: true, status: "pending", card_number: "C-100" },
+    { found: true, status: "rejected", card_number: "C-100" },
+    { found: true, status: "suspended", card_number: "C-100" },
+    // Phone entered into card input must NOT count as an approved card
+    {
+      found: true,
+      status: "approved",
+      phone: "0911234567",
+      card_number: "REAL-CARD",
+    },
+  ]) {
+    const query = result.phone === "0911234567" ? "0911234567" : "C-100";
+    const p = resolveCheckoutPricing({
+      cardInput: query,
+      cardLookup: { query, result },
+      phoneInput: "0911234567",
+      phoneLookup: {
+        query: "0911234567",
+        result: {
+          found: true,
+          status: "approved",
+          phone: "0911234567",
+          full_name: "عضو معتمد",
+        },
+      },
+    });
+    assert.equal(p.isMemberPricing, false);
+    assert.equal(p.status, "invalid_card");
+    assert.equal(p.message, INVALID_CARD_MESSAGE);
+  }
+
+  // Approved exact card activates member pricing immediately
+  const approvedCard = resolveCheckoutPricing({
+    cardInput: "٠٠١٢",
+    cardLookup: {
+      query: "0012",
+      result: {
+        found: true,
+        status: "approved",
+        card_number: "0012",
+        full_name: "سارة",
+      },
+    },
+  });
+  assert.equal(approvedCard.isMemberPricing, true);
+  assert.equal(approvedCard.status, "approved");
+  assert.equal(approvedCard.memberName, "سارة");
+
+  // Blank card falls back to approved phone
+  const approvedPhone = resolveCheckoutPricing({
+    cardInput: "   ",
+    phoneInput: "+218 91 123 4567",
+    phoneLookup: {
+      query: "0911234567",
+      result: {
+        found: true,
+        status: "approved",
+        phone: "0911234567",
+        full_name: "أحمد",
+      },
+    },
+  });
+  assert.equal(approvedPhone.isMemberPricing, true);
+  assert.equal(approvedPhone.status, "approved");
+  assert.equal(approvedPhone.memberName, "أحمد");
+
+  // Blank card with non-member phone uses regular price without error
+  const regularGuest = resolveCheckoutPricing({
+    cardInput: "",
+    phoneInput: "0921112233",
+    phoneLookup: { query: "0921112233", result: { found: false } },
+  });
+  assert.equal(regularGuest.isMemberPricing, false);
+  assert.equal(regularGuest.status, "none");
+  assert.equal(regularGuest.message, "");
+});
+test("app updater compares semver and extracts APK download URL", () => {
+  assert.equal(compareVersions("v1.0.1", "1.0.0"), 1);
+  assert.equal(compareVersions("1.1.0", "1.0.9"), 1);
+  assert.equal(compareVersions("v1.0.0", "1.0.0"), 0);
+  assert.equal(compareVersions("0.9.9", "1.0.0"), -1);
+
+  const info = parseReleasePayload(
+    {
+      tag_name: "v1.0.1",
+      html_url: "https://github.com/adstorea7-eng/mitolabs-sofra/releases/tag/v1.0.1",
+      body: "تحسينات في الأداء",
+      assets: [
+        {
+          name: "Mitolabs-Sofra-v1.0.1.apk",
+          browser_download_url:
+            "https://github.com/adstorea7-eng/mitolabs-sofra/releases/download/v1.0.1/Mitolabs-Sofra-v1.0.1.apk",
+        },
+      ],
+    },
+    "1.0.0",
+  );
+  assert.equal(info.hasUpdate, true);
+  assert.equal(info.latestVersion, "1.0.1");
+  assert.equal(info.assetName, "Mitolabs-Sofra-v1.0.1.apk");
+  assert.match(info.downloadUrl, /Mitolabs-Sofra-v1\.0\.1\.apk$/);
+
+  const same = parseReleasePayload({ tag_name: "v1.0.0", assets: [] }, "1.0.0");
+  assert.equal(same.hasUpdate, false);
 });

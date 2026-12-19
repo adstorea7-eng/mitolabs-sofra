@@ -1,15 +1,18 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { CheckCircle2, IdCard, ShoppingBasket, ArrowLeft } from "lucide-react";
-import { db, lookup, rpc, check, useAction, upload } from "./api";
+import { db, lookup, rpc, check, useAction, upload, message } from "./api";
 import { Modal, Notice, Field, Stepper, Totals } from "./ui";
 import {
   price,
   money,
   memberRow,
   phone,
+  tryPhone,
   itemList,
   digits,
   labels,
+  INVALID_CARD_MESSAGE,
+  resolveCheckoutPricing,
 } from "./utils/values";
 
 export function Membership({ member, onChange, close }) {
@@ -35,12 +38,17 @@ export function Membership({ member, onChange, close }) {
     } else {
       const m = await lookup(f.id);
       if (!m.found)
-        throw Error("لم نجد عضوية بهذا الرقم. يمكنك توثيق بطاقة جديدة.");
+        throw Error(
+          INVALID_CARD_MESSAGE + ". يمكنك توثيق بطاقة جديدة.",
+        );
       if (m.status !== "approved")
         throw Error(
-          m.status === "pending"
-            ? "بطاقتك قيد المراجعة."
-            : "وضع البطاقة • " + labels[m.status] + "، تواصل مع المتجر.",
+          INVALID_CARD_MESSAGE +
+            " (" +
+            (m.status === "pending"
+              ? "البطاقة قيد المراجعة"
+              : labels[m.status]) +
+            ").",
         );
       onChange(m);
       close();
@@ -161,9 +169,144 @@ export function Basket({
   editing = null,
 }) {
   const [checkout, setCheckout] = useState(false),
-    [extra, setExtra] = useState("");
+    [extra, setExtra] = useState(""),
+    [phoneInput, setPhoneInput] = useState(member?.phone || ""),
+    [cardInput, setCardInput] = useState(""),
+    [cardLookup, setCardLookup] = useState(null),
+    [phoneLookup, setPhoneLookup] = useState(null),
+    [memberValid, setMemberValid] = useState(true);
+  const cacheRef = useRef(new Map()),
+    cardSeq = useRef(0),
+    phoneSeq = useRef(0);
   const { run, error, busy } = useAction();
-  const club = editing ? editing.is_member_pricing : !!member;
+
+  const verifyCard = useCallback(async (rawCard) => {
+    const card = digits(rawCard);
+    if (!card) {
+      setCardLookup(null);
+      return;
+    }
+    if (card.length < 2) {
+      setCardLookup({ query: card, result: { found: false } });
+      return;
+    }
+    const cacheKey = "c:" + card;
+    if (cacheRef.current.has(cacheKey)) {
+      setCardLookup({ query: card, result: cacheRef.current.get(cacheKey) });
+      return;
+    }
+    const seq = ++cardSeq.current;
+    try {
+      const result = await rpc("verify_member_lookup", { p_identifier: card });
+      cacheRef.current.set(cacheKey, result);
+      if (cardSeq.current === seq) setCardLookup({ query: card, result });
+    } catch (e) {
+      if (cardSeq.current === seq)
+        setCardLookup({ query: card, error: message(e) });
+    }
+  }, []);
+
+  const verifyPhone = useCallback(async (rawPhone) => {
+    const normalized = tryPhone(rawPhone);
+    if (!normalized) {
+      setPhoneLookup(null);
+      return;
+    }
+    const cacheKey = "p:" + normalized;
+    if (cacheRef.current.has(cacheKey)) {
+      setPhoneLookup({
+        query: normalized,
+        result: cacheRef.current.get(cacheKey),
+      });
+      return;
+    }
+    const seq = ++phoneSeq.current;
+    try {
+      const result = await rpc("verify_member_lookup", {
+        p_identifier: normalized,
+      });
+      cacheRef.current.set(cacheKey, result);
+      if (phoneSeq.current === seq)
+        setPhoneLookup({ query: normalized, result });
+    } catch (e) {
+      if (phoneSeq.current === seq)
+        setPhoneLookup({ query: normalized, error: message(e) });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!checkout || editing || !member) return;
+    let active = true;
+    rpc("verify_member_lookup", { p_identifier: member.card_number })
+      .then((r) => {
+        if (active)
+          setMemberValid(
+            !!(
+              r?.found &&
+              r.status === "approved" &&
+              r.card_number === member.card_number
+            ),
+          );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [checkout, editing, member]);
+
+  useEffect(() => {
+    if (!checkout || editing || member) return;
+    const card = digits(cardInput);
+    if (!card) {
+      cardSeq.current++;
+      setCardLookup(null);
+      return;
+    }
+    if (card.length < 2) {
+      cardSeq.current++;
+      setCardLookup({ query: card, result: { found: false } });
+      return;
+    }
+    const cacheKey = "c:" + card;
+    if (cacheRef.current.has(cacheKey)) {
+      setCardLookup({ query: card, result: cacheRef.current.get(cacheKey) });
+      return;
+    }
+    const timer = setTimeout(() => verifyCard(cardInput), 480);
+    return () => clearTimeout(timer);
+  }, [checkout, editing, member, cardInput, verifyCard]);
+
+  useEffect(() => {
+    if (!checkout || editing || member) return;
+    if (digits(cardInput)) return;
+    const normalized = tryPhone(phoneInput);
+    if (!normalized) {
+      phoneSeq.current++;
+      setPhoneLookup(null);
+      return;
+    }
+    const cacheKey = "p:" + normalized;
+    if (cacheRef.current.has(cacheKey)) {
+      setPhoneLookup({
+        query: normalized,
+        result: cacheRef.current.get(cacheKey),
+      });
+      return;
+    }
+    const timer = setTimeout(() => verifyPhone(phoneInput), 550);
+    return () => clearTimeout(timer);
+  }, [checkout, editing, member, cardInput, phoneInput, verifyPhone]);
+
+  const pricing = resolveCheckoutPricing({
+    editing,
+    member,
+    memberValid,
+    cardInput: checkout ? cardInput : "",
+    cardLookup,
+    phoneInput: checkout ? phoneInput : "",
+    phoneLookup,
+  });
+  const club = pricing.isMemberPricing;
   const rows = products.filter((p) => cart[p.id] > 0),
     fee = editing?.delivery_fee ?? settings.delivery_fee;
   const sum = rows.reduce((acc, p) => acc + cart[p.id] * price(p, club), 0);
@@ -187,7 +330,7 @@ export function Basket({
       p_customer_name: f.name.trim(),
       p_customer_phone,
       p_customer_address: f.address.trim(),
-      p_card_number: member?.card_number || digits(f.card) || null,
+      p_card_number: member?.card_number || digits(cardInput) || null,
       p_notes: f.notes.trim(),
       p_items,
     });
@@ -268,8 +411,12 @@ export function Basket({
                   />
                 </div>
               ))}
-            {club && <Notice ok="تم تفعيل أسعار الأعضاء" />}
-            <Totals sum={sum} fee={fee} />
+            {!checkout && (
+              <>
+                {club && <Notice ok="تم تفعيل أسعار الأعضاء" />}
+                <Totals sum={sum} fee={fee} />
+              </>
+            )}
             {!checkout && !editing ? (
               <button className="primary" onClick={() => setCheckout(true)}>
                 إتمام الطلب <ArrowLeft />
@@ -291,7 +438,12 @@ export function Basket({
                       name="phone"
                       dir="ltr"
                       autoComplete="tel"
-                      defaultValue={member?.phone}
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      onBlur={() => {
+                        if (!member && !digits(cardInput))
+                          verifyPhone(phoneInput);
+                      }}
                     />
                     <Field
                       label="عنوان التوصيل"
@@ -302,20 +454,54 @@ export function Basket({
                       placeholder="المدينة، المنطقة، أقرب نقطة دالّة"
                     />
                     {!member && (
-                      <Field
-                        label="رقم بطاقة الخصم (اختياري)"
-                        name="card"
-                        required={false}
-                        maxLength={60}
-                      />
+                      <div className="stack card-verify-group">
+                        <Field
+                          label="رقم بطاقة الخصم (اختياري)"
+                          name="card"
+                          dir="auto"
+                          required={false}
+                          maxLength={60}
+                          value={cardInput}
+                          onChange={(e) => setCardInput(e.target.value)}
+                          onBlur={() => verifyCard(cardInput)}
+                        />
+                        {pricing.status === "checking" && (
+                          <small className="card-checking">
+                            جارٍ التحقق من رقم البطاقة…
+                          </small>
+                        )}
+                        {pricing.status === "invalid_card" && (
+                          <div role="alert" className="alert warn-card">
+                            {pricing.message}
+                          </div>
+                        )}
+                        {pricing.status === "error" && (
+                          <Notice error={pricing.message} />
+                        )}
+                      </div>
+                    )}
+                    {member && pricing.status === "invalid_card" && (
+                      <div role="alert" className="alert warn-card">
+                        {pricing.message}
+                      </div>
                     )}
                     <Field label="ملاحظات (اختياري)">
                       <textarea name="notes" maxLength={500} />
                     </Field>
                     <small>
-                      يُطبّق خصم العضوية تلقائيًا عند تطابق الهاتف أو البطاقة مع
-                      عضوية معتمدة.
+                      يُطبّق سعر العضو تلقائيًا عند إدخال بطاقة معتمدة، أو بترك
+                      خانة البطاقة فارغة لعضو هاتفه معتمد.
                     </small>
+                    {club && (
+                      <Notice
+                        ok={
+                          pricing.memberName
+                            ? "تم تفعيل أسعار الأعضاء — " + pricing.memberName
+                            : "تم تفعيل أسعار الأعضاء"
+                        }
+                      />
+                    )}
+                    <Totals sum={sum} fee={fee} />
                   </>
                 )}
                 <Notice error={error} />

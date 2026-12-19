@@ -652,6 +652,35 @@ dialog::backdrop {
   background: #e7f5ed;
   color: #166147;
 }
+.warn-card {
+  background: #fff3eb;
+  color: #b43614;
+  border: 1px solid #f7b89c;
+  font-weight: 550;
+}
+.card-verify-group {
+  gap: 8px;
+}
+.card-checking {
+  color: var(--green);
+}
+.update-box {
+  background: #f5f7f3;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 16px;
+}
+.update-notes {
+  white-space: pre-line;
+  font-size: 0.9rem;
+  color: var(--ink);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  max-height: 180px;
+  overflow: auto;
+}
 .badge {
   display: inline-flex;
   align-items: center;
@@ -1145,8 +1174,8 @@ th {
   .mobile-nav > * {
     flex-direction: column;
     gap: 3px;
-    font-size: 0.78rem;
-    min-width: 60px;
+    font-size: 0.75rem;
+    min-width: 52px;
   }
   .mobile-nav svg {
     width: 21px;

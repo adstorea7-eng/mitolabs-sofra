@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { compressCardImage } from "./utils/compressImage";
-import { digits, phone } from "./utils/values";
+import { digits, tryPhone } from "./utils/values";
 const url = import.meta.env.VITE_SUPABASE_URL,
   key = import.meta.env.VITE_SUPABASE_ANON_KEY;
 export const db = createClient(url, key, {
@@ -26,8 +26,16 @@ export const rpc = (name, params) => check(db.rpc(name, params));
 export async function lookup(id) {
   const value = digits(id);
   let result = await rpc("verify_member_lookup", { p_identifier: value });
-  if (!result.found && /^[+() 0-9-]{9,}$/.test(value) && value !== phone(value))
-    result = await rpc("verify_member_lookup", { p_identifier: phone(value) });
+  const normalizedPhone = tryPhone(value);
+  if (
+    !result.found &&
+    /^[+() 0-9-]{9,}$/.test(value) &&
+    normalizedPhone &&
+    value !== normalizedPhone
+  )
+    result = await rpc("verify_member_lookup", {
+      p_identifier: normalizedPhone,
+    });
   return result;
 }
 export async function upload(file, card = false) {

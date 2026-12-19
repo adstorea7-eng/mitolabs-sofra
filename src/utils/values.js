@@ -27,6 +27,106 @@ export function phone(x) {
   if (!/^\d{7,15}$/.test(n)) throw Error("أدخل رقم هاتف صحيحًا");
   return n;
 }
+export function tryPhone(x) {
+  try {
+    return phone(x);
+  } catch {
+    return "";
+  }
+}
+export const INVALID_CARD_MESSAGE =
+  "رقم البطاقة غير صالح أو غير مفعّل — سيتم احتساب الطلب بالسعر العادي";
+export function resolveCheckoutPricing({
+  editing = null,
+  member = null,
+  memberValid = true,
+  cardInput = "",
+  cardLookup = null,
+  phoneInput = "",
+  phoneLookup = null,
+}) {
+  if (editing) {
+    return {
+      isMemberPricing: !!editing.is_member_pricing,
+      status: editing.is_member_pricing ? "approved" : "none",
+      message: "",
+      memberName: "",
+    };
+  }
+  if (member) {
+    if (!memberValid) {
+      return {
+        isMemberPricing: false,
+        status: "invalid_card",
+        message: INVALID_CARD_MESSAGE,
+        memberName: "",
+      };
+    }
+    return {
+      isMemberPricing: true,
+      status: "approved",
+      message: "",
+      memberName: member.full_name || "",
+    };
+  }
+  const card = digits(cardInput);
+  if (card) {
+    if (!cardLookup || cardLookup.query !== card) {
+      return {
+        isMemberPricing: false,
+        status: "checking",
+        message: "",
+        memberName: "",
+      };
+    }
+    if (cardLookup.error) {
+      return {
+        isMemberPricing: false,
+        status: "error",
+        message: cardLookup.error,
+        memberName: "",
+      };
+    }
+    const r = cardLookup.result;
+    if (r?.found && r.status === "approved" && r.card_number === card) {
+      return {
+        isMemberPricing: true,
+        status: "approved",
+        message: "",
+        memberName: r.full_name || "",
+      };
+    }
+    return {
+      isMemberPricing: false,
+      status: "invalid_card",
+      message: INVALID_CARD_MESSAGE,
+      memberName: "",
+    };
+  }
+  const normalizedPhone = tryPhone(phoneInput);
+  if (
+    normalizedPhone &&
+    phoneLookup &&
+    phoneLookup.query === normalizedPhone &&
+    !phoneLookup.error
+  ) {
+    const r = phoneLookup.result;
+    if (r?.found && r.status === "approved" && r.phone === normalizedPhone) {
+      return {
+        isMemberPricing: true,
+        status: "approved",
+        message: "",
+        memberName: r.full_name || "",
+      };
+    }
+  }
+  return {
+    isMemberPricing: false,
+    status: "none",
+    message: "",
+    memberName: "",
+  };
+}
 export function memberRow(name, num, card) {
   const full_name = String(name ?? "").trim(),
     card_number = digits(card);
