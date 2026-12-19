@@ -60,7 +60,7 @@ const categories = {
 const slides = [
   [
     95,
-    "سفرة بلا غلوتين",
+    "سفرة بدون جلوتين",
     "اكتشف تشكيلة سفرة التركية من الدقيق والمكرونة والبسكويت.",
   ],
   [
@@ -101,7 +101,7 @@ function Hero({ items, open, join, member }) {
       <div className="hero-text">
         <div className="kicker">
           <WheatOff size={18} />
-          منتجات خالية من الغلوتين
+          منتجات خالية من الجلوتين
         </div>
         <h1>{slide[1]}</h1>
         <p>{slide[2]}</p>

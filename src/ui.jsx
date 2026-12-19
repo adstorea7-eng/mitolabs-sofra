@@ -21,7 +21,10 @@ export const defaults = {
 export function Brand({ settings: s = defaults }) {
   return (
     <a className="brand" href="/">
-      <img src={s.logo_url || "/mitolabs.webp"} alt="Mitolabs" />
+      <img
+        src={s.logo_url || "/rawafed-logo.webp"}
+        alt={s.company_name || "شركة الروافد العالمية الحديثة"}
+      />
       <div>
         <strong>{s.company_name}</strong>
         <span dir="ltr">{s.brand_name}</span>
