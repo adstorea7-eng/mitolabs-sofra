@@ -15,7 +15,8 @@ export default function Orders({ settings, products, refresh }) {
     [num],
     [],
   );
-  useLive(num ? db : null, "order_updates", requests.refresh, 12000);
+  // Lightweight polling on public order tracking (no Realtime WebSocket)
+  useLive(num ? db : null, "", requests.refresh, 25000);
   const target = requests.value.find(
     (o) => o.id === edit && o.status === "pending",
   );

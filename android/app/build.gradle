@@ -7,8 +7,8 @@ android {
         applicationId "ly.com.mitolabs.sofra"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode project.hasProperty("appVersionCode") ? project.property("appVersionCode").toInteger() : 2
-        versionName project.hasProperty("appVersionName") ? project.property("appVersionName").toString() : "1.0.1"
+        versionCode project.hasProperty("appVersionCode") ? project.property("appVersionCode").toInteger() : 3
+        versionName project.hasProperty("appVersionName") ? project.property("appVersionName").toString() : "1.0.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

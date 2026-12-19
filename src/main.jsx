@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect } from "react";
+import React, { lazy, Suspense, useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/alexandria";
 import "./style.css";
@@ -57,45 +57,149 @@ const categories = {
   "ألواح راوبيري": Candy,
   "علب راوبيري": Box,
 };
-const slides = [
-  [
-    95,
-    "سفرة بدون جلوتين",
-    "اكتشف تشكيلة سفرة التركية من الدقيق والمكرونة والبسكويت.",
-  ],
-  [
-    78,
-    "قرمشة الشوفان",
-    "جرّب مقرمشات فيت غرين بحبة البركة أو الريحان أو الباربكيو.",
-  ],
-  [
-    86,
-    "لبداية يومك",
-    "اختر من رقائق الذرة والجرانولا بنكهات الكاكاو والتوت الأزرق.",
-  ],
+const curatedSlides = [
+  {
+    id: "sofra",
+    title: "سفرة بدون جلوتين",
+    subtitle: "اكتشف تشكيلة سفرة التركية من الدقيق والمكرونة والشربة الخالية من الجلوتين.",
+    match: (p) =>
+      p.image_url.endsWith("0095.webp") ||
+      p.image_url.endsWith("0081.webp") ||
+      /سفرة/.test(p.name),
+  },
+  {
+    id: "pasta",
+    title: "مكرونة سيفجي الأصلية",
+    subtitle: "مكرونة بيني خالية من الجلوتين لقوام مثالي وطعم رائع في كل وجبة.",
+    match: (p) =>
+      p.image_url.endsWith("0079.webp") || /مكرونة|بيني/.test(p.name),
+  },
+  {
+    id: "anadolu",
+    title: "دقيق أناضولو تانم",
+    subtitle: "دقيق تركي فاخر خالٍ من الجلوتين للخبز والمعجنات المنزلية اليومية.",
+    match: (p) =>
+      p.image_url.endsWith("0089.webp") || /أناضولو|اناضولو/.test(p.name),
+  },
+  {
+    id: "soup",
+    title: "شربة لسان العصفور",
+    subtitle: "شربة لسان العصفور سيفجي الخالية من الجلوتين بطعم أصيل وسهل التحضير.",
+    match: (p) => /شربة|لسان العصفور/.test(p.name),
+  },
+  {
+    id: "couscous",
+    title: "كسكسي بدون جلوتين",
+    subtitle: "كسكسي خالٍ من الجلوتين مثالي للأطباق الليبية التقليدية والعائلية.",
+    match: (p) => /كسكسي/.test(p.name),
+  },
+  {
+    id: "snacks",
+    title: "شوفان وألواح راوبيري",
+    subtitle: "خيارات صحية للفطور والوجبات الخفيفة بنكهات الفواكه والشوكولاتة.",
+    match: (p) =>
+      p.image_url.endsWith("0086.webp") ||
+      p.image_url.endsWith("0078.webp") ||
+      /شوفان|راوبيري|مقرمشات/.test(p.name),
+  },
 ];
+function buildHeroSlides(items) {
+  const used = new Set();
+  const result = [];
+  for (const s of curatedSlides) {
+    const product = items.find((p) => !used.has(p.id) && s.match(p));
+    if (product) {
+      used.add(product.id);
+      result.push({ id: s.id, title: s.title, subtitle: s.subtitle, product });
+    }
+  }
+  if (result.length < 5) {
+    for (const product of items) {
+      if (result.length >= 6) break;
+      if (used.has(product.id)) continue;
+      used.add(product.id);
+      result.push({
+        id: product.id,
+        title: product.name.split(" · ")[0],
+        subtitle:
+          product.description || "منتج مختار خالٍ من الجلوتين من تشكيلة المتجر.",
+        product,
+      });
+    }
+  }
+  return result;
+}
 function Hero({ items, open, join, member }) {
   const [index, set] = useState(0);
-  const active = slides.filter(([n]) =>
-    items.some((p) => p.image_url.endsWith("00" + n + ".webp")),
-  );
-  const slide = active[index % active.length] || [
-    null,
-    "منتجاتنا",
-    "تسوّق تشكيلة المتجر واكتشف أسعار الأعضاء.",
-  ];
-  const p =
-    items.find((p) => p.image_url.endsWith("00" + slide[0] + ".webp")) ||
-    items[0];
+  const [paused, setPaused] = useState(false);
+  const touchStartX = useRef(null);
+  const active = useMemo(() => buildHeroSlides(items), [items]);
+  const count = active.length;
+  const safeIndex = count ? index % count : 0;
+  const slide = active[safeIndex] || {
+    id: "default",
+    title: "سفرة بدون جلوتين",
+    subtitle: "تسوّق تشكيلة المتجر واكتشف أسعار الأعضاء.",
+    product: items[0] || null,
+  };
+  const p = slide.product;
+
+  const go = (next) => {
+    if (!count) return;
+    set((next + count) % count);
+  };
+
+  useEffect(() => {
+    if (count <= 1 || paused) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = setInterval(() => {
+      set((prev) => (prev + 1) % count);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [count, paused, safeIndex]);
+
+  const onTouchStart = (e) => {
+    touchStartX.current = e.touches?.[0]?.clientX ?? null;
+    setPaused(true);
+  };
+  const onTouchEnd = (e) => {
+    const startX = touchStartX.current;
+    touchStartX.current = null;
+    setPaused(false);
+    if (startX === null || count <= 1) return;
+    const endX = e.changedTouches?.[0]?.clientX;
+    if (typeof endX !== "number") return;
+    const dx = endX - startX;
+    if (Math.abs(dx) < 38) return;
+    // RTL swipe: swiping right advances to next, left goes previous
+    go(dx > 0 ? safeIndex + 1 : safeIndex - 1);
+  };
+
   return (
-    <section className="hero">
+    <section
+      className="hero"
+      aria-roledescription="carousel"
+      aria-label="المنتجات المميزة"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+    >
       {p && (
         <button
           className="hero-photo"
           aria-label={p.name}
           onClick={() => open(p)}
         >
-          <img key={p.id} fetchPriority="high" alt={p.name} src={p.image_url} />
+          <img
+            key={p.id}
+            className="hero-fade"
+            fetchPriority="high"
+            alt={p.name}
+            src={p.image_url}
+          />
         </button>
       )}
       <div className="hero-text">
@@ -103,32 +207,40 @@ function Hero({ items, open, join, member }) {
           <WheatOff size={18} />
           منتجات خالية من الجلوتين
         </div>
-        <h1>{slide[1]}</h1>
-        <p>{slide[2]}</p>
+        <h1 key={"t-" + slide.id} className="hero-fade">
+          {slide.title}
+        </h1>
+        <p key={"s-" + slide.id} className="hero-fade">
+          {slide.subtitle}
+        </p>
         <button className="primary join" onClick={join}>
           {member ? <Check /> : <IdCard />}
           {member ? "تم تفعيل أسعار الأعضاء" : "بطاقة الخصم / دخول الأعضاء"}
         </button>
       </div>
-      {active.length > 1 && (
-        <div className="slide-controls">
+      {count > 1 && (
+        <div className="slide-controls" aria-label="التنقل بين الشرائح">
           <button
+            type="button"
             aria-label="السابق"
-            onClick={() => set((index + active.length - 1) % active.length)}
+            onClick={() => go(safeIndex - 1)}
           >
             <ChevronRight />
           </button>
-          {active.map(([id], i) => (
+          {active.map((s, i) => (
             <button
-              key={id}
+              type="button"
+              key={s.id}
               aria-label={"الشريحة " + (i + 1)}
-              onClick={() => set(i)}
-              className={"dot " + (index % active.length === i ? "on" : "")}
+              aria-current={safeIndex === i ? "true" : undefined}
+              onClick={() => go(i)}
+              className={"dot " + (safeIndex === i ? "on" : "")}
             />
           ))}
           <button
+            type="button"
             aria-label="التالي"
-            onClick={() => set((index + 1) % active.length)}
+            onClick={() => go(safeIndex + 1)}
           >
             <ChevronLeft />
           </button>
@@ -571,7 +683,8 @@ function App() {
     [],
     { settings: defaults, items: [] },
   );
-  useLive(db, "products,store_settings", data.refresh);
+  // Public storefront uses standard lightweight fetch (no Realtime WebSocket)
+  // to support 2000+ concurrent shoppers. Realtime stays enabled in /admin only.
   const { items, settings } = data.value;
   useEffect(() => {
     document.title = settings.company_name + " | " + settings.brand_name;
