@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { CheckCircle2, IdCard, ShoppingBasket, ArrowLeft } from "lucide-react";
+import {
+  CheckCircle2,
+  IdCard,
+  ShoppingBasket,
+  ArrowLeft,
+  Lock,
+  AlertTriangle,
+} from "lucide-react";
 import {
   db,
   lookup,
@@ -16,7 +23,6 @@ import {
   money,
   memberRow,
   phone,
-  tryPhone,
   itemList,
   digits,
   labels,
@@ -26,8 +32,18 @@ import {
 
 export function Membership({ member, onChange, close }) {
   const [join, setJoin] = useState(false),
-    [done, setDone] = useState(false);
+    [done, setDone] = useState(false),
+    [step, setStep] = useState("phone"),
+    [pinStatus, setPinStatus] = useState(null),
+    [loginPhone, setLoginPhone] = useState("");
   const { run, error, busy, setError } = useAction();
+
+  function resetLogin() {
+    setStep("phone");
+    setPinStatus(null);
+    setError("");
+  }
+
   const submit = run(async (e) => {
     const f = Object.fromEntries(new FormData(e.currentTarget));
     if (join) {
@@ -49,27 +65,46 @@ export function Membership({ member, onChange, close }) {
         phone: row.phone,
       });
       setDone(true);
-    } else {
-      const m = await lookup(f.id);
-      if (!m.found)
-        throw Error(
-          INVALID_CARD_MESSAGE + ". يمكنك توثيق بطاقة جديدة.",
-        );
-      if (m.status !== "approved")
-        throw Error(
-          INVALID_CARD_MESSAGE +
-            " (" +
-            (m.status === "pending"
-              ? "البطاقة قيد المراجعة"
-              : labels[m.status]) +
-            ").",
-        );
-      onChange(m);
-      close();
+      return;
     }
+
+    if (step === "phone") {
+      const p = phone(f.phone);
+      const st = await rpc("check_phone_pin_status", { p_phone: p });
+      setLoginPhone(p);
+      setPinStatus(st);
+      setStep("pin");
+      return;
+    }
+
+    const pin = digits(f.pin);
+    if (!/^[0-9]{4,6}$/.test(pin))
+      throw Error("الرمز السري يجب أن يتكون من 4 إلى 6 أرقام فقط");
+    if (!pinStatus?.has_pin && pin !== digits(f.pin_confirm))
+      throw Error("الرمز السري وتأكيده غير متطابقين");
+
+    const m = await rpc("verify_member_with_pin", {
+      p_phone: loginPhone,
+      p_pin: pin,
+      p_card_number: f.card_number ? digits(f.card_number) : null,
+    });
+    if (!m.found)
+      throw Error(
+        "لم نجد عضوية معتمدة بهذا الرقم. يمكنك توثيق بطاقة جديدة من التبويب المجاور.",
+      );
+    if (m.status !== "approved")
+      throw Error(
+        INVALID_CARD_MESSAGE +
+          " (" +
+          (m.status === "pending" ? "البطاقة قيد المراجعة" : labels[m.status]) +
+          ").",
+      );
+    onChange(m);
+    close();
   });
+
   return (
-    <Modal title="بطاقة الخصم" close={close}>
+    <Modal title="بطاقة الخصم / دخول الأعضاء" close={close}>
       {member ? (
         <div className="stack">
           <div className="member-card">
@@ -91,8 +126,8 @@ export function Membership({ member, onChange, close }) {
       ) : done ? (
         <div className="empty">
           <CheckCircle2 />
-          <h3>تم إرسال البطاقة للمراجعة</h3>بعد الاعتماد، ادخل برقم هاتفك أو
-          بطاقتك.
+          <h3>تم إرسال البطاقة للمراجعة</h3>بعد الاعتماد، ادخل برقم هاتفك
+          ورمزك السري.
         </div>
       ) : (
         <>
@@ -102,7 +137,7 @@ export function Membership({ member, onChange, close }) {
               className={!join ? "active" : ""}
               onClick={() => {
                 setJoin(false);
-                setError("");
+                resetLogin();
               }}
             >
               دخول عضو موثّق
@@ -112,13 +147,17 @@ export function Membership({ member, onChange, close }) {
               className={join ? "active" : ""}
               onClick={() => {
                 setJoin(true);
-                setError("");
+                resetLogin();
               }}
             >
               توثيق بطاقة جديدة
             </button>
           </div>
-          <form key={String(join)} onSubmit={submit} className="stack">
+          <form
+            key={String(join) + "-" + step}
+            onSubmit={submit}
+            className="stack"
+          >
             {join ? (
               <>
                 <p>ترسل البطاقة للمراجعة مرة واحدة فقط.</p>
@@ -130,32 +169,100 @@ export function Membership({ member, onChange, close }) {
                   accept="image/jpeg,image/png,image/webp"
                 />
               </>
+            ) : step === "phone" ? (
+              <>
+                <p>
+                  أدخل رقم هاتفك للتحقق من الرمز السري وتفعيل أسعار الأعضاء.
+                </p>
+                <Field
+                  label="رقم الهاتف"
+                  name="phone"
+                  type="tel"
+                  dir="ltr"
+                  placeholder="09xxxxxxxx"
+                  defaultValue={loginPhone}
+                />
+              </>
             ) : (
               <>
-                <p>استخدم رقم الهاتف أو البطاقة لتفعيل أسعار الأعضاء.</p>
+                <div className="alert good flex items-center gap-2">
+                  <Lock size={18} />
+                  <span>
+                    {pinStatus?.has_pin
+                      ? "أدخل رمزك السري للرقم "
+                      : "حماية حسابك (لأول مرة فقط) للرقم "}
+                    <b dir="ltr">{loginPhone}</b>
+                  </span>
+                </div>
+                {!pinStatus?.has_pin && pinStatus?.requires_card_for_first_pin && (
+                  <Field
+                    label="رقم بطاقة الخصم (للتحقق من ملكية العضوية)"
+                    name="card_number"
+                    dir="auto"
+                    maxLength={60}
+                    placeholder="أدخل رقم بطاقتك"
+                  />
+                )}
                 <Field
-                  label="رقم الهاتف أو رقم البطاقة"
-                  name="id"
-                  dir="auto"
-                  placeholder="أدخل الرقم هنا"
+                  label={
+                    pinStatus?.has_pin
+                      ? "الرمز السري (4 إلى 6 أرقام)"
+                      : "أنشئ رمزاً سرياً جديداً (4 إلى 6 أرقام)"
+                  }
+                  name="pin"
+                  type="password"
+                  inputMode="numeric"
+                  dir="ltr"
+                  minLength={4}
+                  maxLength={6}
+                  pattern="[0-9]{4,6}"
+                  placeholder="••••"
                 />
+                {!pinStatus?.has_pin && (
+                  <Field
+                    label="تأكيد الرمز السري"
+                    name="pin_confirm"
+                    type="password"
+                    inputMode="numeric"
+                    dir="ltr"
+                    minLength={4}
+                    maxLength={6}
+                    pattern="[0-9]{4,6}"
+                    placeholder="••••"
+                  />
+                )}
               </>
             )}
             <Notice error={error} />
             <button disabled={busy} className="primary">
-              <IdCard />
+              {join ? <IdCard /> : <Lock />}
               {busy
                 ? "جارٍ التحقق…"
                 : join
                   ? "إرسال للتوثيق"
-                  : "تفعيل أسعار الأعضاء"}
+                  : step === "phone"
+                    ? "متابعة"
+                    : pinStatus?.has_pin
+                      ? "تفعيل أسعار الأعضاء"
+                      : "حفظ الرمز وتفعيل العضوية"}
             </button>
+            {!join && step === "pin" && (
+              <button
+                type="button"
+                className="subtle"
+                disabled={busy}
+                onClick={resetLogin}
+              >
+                تغيير رقم الهاتف
+              </button>
+            )}
           </form>
         </>
       )}
     </Modal>
   );
 }
+
 export function MemberFields() {
   return (
     <>
@@ -181,18 +288,21 @@ export function Basket({
   change,
   onOrder,
   editing = null,
+  editingPin = "",
+  membersOnly = false,
+  onOpenMember = null,
 }) {
   const [checkout, setCheckout] = useState(false),
     [extra, setExtra] = useState(""),
     [phoneInput, setPhoneInput] = useState(member?.phone || ""),
     [cardInput, setCardInput] = useState(""),
     [cardLookup, setCardLookup] = useState(null),
-    [phoneLookup, setPhoneLookup] = useState(null),
-    [memberValid, setMemberValid] = useState(true);
+    [memberValid, setMemberValid] = useState(true),
+    [pinPrompt, setPinPrompt] = useState(null),
+    [pendingForm, setPendingForm] = useState(null);
   const cacheRef = useRef(new Map()),
-    cardSeq = useRef(0),
-    phoneSeq = useRef(0);
-  const { run, error, busy } = useAction();
+    cardSeq = useRef(0);
+  const { run, error, busy, setError } = useAction();
 
   const verifyCard = useCallback(async (rawCard) => {
     const card = digits(rawCard);
@@ -217,34 +327,6 @@ export function Basket({
     } catch (e) {
       if (cardSeq.current === seq)
         setCardLookup({ query: card, error: message(e) });
-    }
-  }, []);
-
-  const verifyPhone = useCallback(async (rawPhone) => {
-    const normalized = tryPhone(rawPhone);
-    if (!normalized) {
-      setPhoneLookup(null);
-      return;
-    }
-    const cacheKey = "p:" + normalized;
-    if (cacheRef.current.has(cacheKey)) {
-      setPhoneLookup({
-        query: normalized,
-        result: cacheRef.current.get(cacheKey),
-      });
-      return;
-    }
-    const seq = ++phoneSeq.current;
-    try {
-      const result = await rpc("verify_member_lookup", {
-        p_identifier: normalized,
-      });
-      cacheRef.current.set(cacheKey, result);
-      if (phoneSeq.current === seq)
-        setPhoneLookup({ query: normalized, result });
-    } catch (e) {
-      if (phoneSeq.current === seq)
-        setPhoneLookup({ query: normalized, error: message(e) });
     }
   }, []);
 
@@ -290,40 +372,21 @@ export function Basket({
     return () => clearTimeout(timer);
   }, [checkout, editing, member, cardInput, verifyCard]);
 
-  useEffect(() => {
-    if (!checkout || editing || member) return;
-    if (digits(cardInput)) return;
-    const normalized = tryPhone(phoneInput);
-    if (!normalized) {
-      phoneSeq.current++;
-      setPhoneLookup(null);
-      return;
-    }
-    const cacheKey = "p:" + normalized;
-    if (cacheRef.current.has(cacheKey)) {
-      setPhoneLookup({
-        query: normalized,
-        result: cacheRef.current.get(cacheKey),
-      });
-      return;
-    }
-    const timer = setTimeout(() => verifyPhone(phoneInput), 550);
-    return () => clearTimeout(timer);
-  }, [checkout, editing, member, cardInput, phoneInput, verifyPhone]);
-
+  // Privacy: never auto-unlock member pricing by phone alone without PIN!
   const pricing = resolveCheckoutPricing({
     editing,
     member,
     memberValid,
     cardInput: checkout ? cardInput : "",
     cardLookup,
-    phoneInput: checkout ? phoneInput : "",
-    phoneLookup,
+    phoneInput: "",
+    phoneLookup: null,
   });
   const club = pricing.isMemberPricing;
   const rows = products.filter((p) => cart[p.id] > 0),
     fee = editing?.delivery_fee ?? settings.delivery_fee;
   const sum = rows.reduce((acc, p) => acc + cart[p.id] * price(p, club), 0);
+
   const submit = run(async (e) => {
     const f = Object.fromEntries(new FormData(e.currentTarget)),
       p_items = itemList(cart);
@@ -333,6 +396,7 @@ export function Basket({
         p_order_id: editing.id,
         p_customer_phone: editing.customer_phone,
         p_items,
+        p_pin: editingPin,
       });
       onOrder();
       return;
@@ -340,23 +404,153 @@ export function Basket({
     const p_customer_phone = phone(f.phone);
     if (member && (await lookup(member.card_number)).status !== "approved")
       throw Error("تغيّرت حالة البطاقة. أعد فتح المتجر لتحديث الأسعار.");
+    const cardToUse = member?.card_number || digits(cardInput) || null;
+    const status = await rpc("check_phone_pin_status", {
+      p_phone: p_customer_phone,
+    });
+    setPendingForm({
+      customer_name: f.name.trim(),
+      customer_phone: p_customer_phone,
+      customer_address: f.address.trim(),
+      card_number: cardToUse,
+      notes: f.notes.trim(),
+      items: p_items,
+    });
+    setPinPrompt(status);
+  });
+
+  const confirmWithPin = run(async (e) => {
+    const f = Object.fromEntries(new FormData(e.currentTarget));
+    const pin = digits(f.pin);
+    if (!/^[0-9]{4,6}$/.test(pin))
+      throw Error("الرمز السري يجب أن يتكون من 4 إلى 6 أرقام فقط");
+    if (!pinPrompt?.has_pin && pin !== digits(f.pin_confirm))
+      throw Error("الرمز السري وتأكيده غير متطابقين");
+
+    const cardForOrder =
+      (f.card_verify ? digits(f.card_verify) : "") ||
+      pendingForm.card_number ||
+      null;
+
     const order = await rpc("create_order_with_stock", {
-      p_customer_name: f.name.trim(),
-      p_customer_phone,
-      p_customer_address: f.address.trim(),
-      p_card_number: member?.card_number || digits(cardInput) || null,
-      p_notes: f.notes.trim(),
-      p_items,
+      p_customer_name: pendingForm.customer_name,
+      p_customer_phone: pendingForm.customer_phone,
+      p_customer_address: pendingForm.customer_address,
+      p_card_number: cardForOrder,
+      p_notes: pendingForm.notes,
+      p_items: pendingForm.items,
+      p_pin: pin,
     });
     notifyTelegram({ action: "new_order", order_id: order.order_id });
+    setPinPrompt(null);
+    setPendingForm(null);
     onOrder({
       ...order,
-      customer_address: f.address.trim(),
-      notes: f.notes.trim(),
+      customer_address: pendingForm.customer_address,
+      notes: pendingForm.notes,
       id: order.order_id,
       status: "pending",
     });
   });
+
+  if (pinPrompt && pendingForm) {
+    const isFirst = !pinPrompt.has_pin;
+    const needCard = isFirst && pinPrompt.requires_card_for_first_pin;
+    return (
+      <Modal
+        title={
+          isFirst
+            ? "حماية حسابك (لأول مرة فقط)"
+            : "أدخل رمزك السري لتأكيد الطلب"
+        }
+        close={() => {
+          if (!busy) {
+            setPinPrompt(null);
+            setError("");
+          }
+        }}
+      >
+        <form onSubmit={confirmWithPin} className="stack">
+          <div className="alert good flex items-center gap-2">
+            <Lock size={18} />
+            <span>
+              {isFirst ? (
+                <>
+                  أنشئ رمزاً سرياً خاصاً برقم{" "}
+                  <b dir="ltr">{pendingForm.customer_phone}</b> لحماية طلباتك
+                  وعضويتك.
+                </>
+              ) : (
+                <>
+                  أدخل الرمز السري المحفوظ للرقم{" "}
+                  <b dir="ltr">{pendingForm.customer_phone}</b> لإتمام الطلب.
+                </>
+              )}
+            </span>
+          </div>
+          {needCard && (
+            <Field
+              label="رقم بطاقة العضوية (للتحقق الأول مرة فقط)"
+              name="card_verify"
+              dir="auto"
+              maxLength={60}
+              defaultValue={pendingForm.card_number || ""}
+              placeholder="أدخل رقم بطاقتك المعتمدة"
+            />
+          )}
+          <Field
+            label={
+              isFirst
+                ? "الرمز السري الجديد (4 إلى 6 أرقام)"
+                : "الرمز السري (4 إلى 6 أرقام)"
+            }
+            name="pin"
+            type="password"
+            inputMode="numeric"
+            dir="ltr"
+            minLength={4}
+            maxLength={6}
+            pattern="[0-9]{4,6}"
+            placeholder="••••"
+          />
+          {isFirst && (
+            <Field
+              label="تأكيد الرمز السري"
+              name="pin_confirm"
+              type="password"
+              inputMode="numeric"
+              dir="ltr"
+              minLength={4}
+              maxLength={6}
+              pattern="[0-9]{4,6}"
+              placeholder="••••"
+            />
+          )}
+          <Notice error={error} />
+          <button className="primary" disabled={busy}>
+            <Lock />
+            {busy
+              ? "جارٍ التأكيد…"
+              : isFirst
+                ? "حفظ الرمز وتأكيد الطلب"
+                : "تأكيد الطلب"}
+          </button>
+          <button
+            type="button"
+            className="subtle"
+            disabled={busy}
+            onClick={() => {
+              setPinPrompt(null);
+              setError("");
+            }}
+          >
+            العودة لبيانات الطلب
+          </button>
+        </form>
+      </Modal>
+    );
+  }
+
   return (
     <Modal
       title={
@@ -455,10 +649,6 @@ export function Basket({
                       autoComplete="tel"
                       value={phoneInput}
                       onChange={(e) => setPhoneInput(e.target.value)}
-                      onBlur={() => {
-                        if (!member && !digits(cardInput))
-                          verifyPhone(phoneInput);
-                      }}
                     />
                     <Field
                       label="عنوان التوصيل"
@@ -504,8 +694,9 @@ export function Basket({
                       <textarea name="notes" maxLength={500} />
                     </Field>
                     <small>
-                      يُطبّق سعر العضو تلقائيًا عند إدخال بطاقة معتمدة، أو بترك
-                      خانة البطاقة فارغة لعضو هاتفه معتمد.
+                      يُطبّق سعر العضو عند إدخال رقم بطاقة معتمدة أو تسجيل
+                      الدخول برقمك ورمزك السري. لحماية حسابك، سيُطلب رمزك السري
+                      في الخطوة التالية.
                     </small>
                     {club && (
                       <Notice
@@ -516,13 +707,34 @@ export function Basket({
                         }
                       />
                     )}
+                    {membersOnly && !member && !club && (
+                      <div role="alert" className="alert pending stack gap-2">
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle size={18} />
+                          <span>
+                            تنبيه: عضويتك غير مفعلة حالياً — سجّل دخولك برقمك
+                            ورمزك السري هنا قبل التأكيد للحصول على سعر العضو
+                          </span>
+                        </div>
+                        {onOpenMember && (
+                          <button
+                            type="button"
+                            className="outline"
+                            onClick={onOpenMember}
+                          >
+                            <IdCard />
+                            تسجيل دخول العضوية الآن
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <Totals sum={sum} fee={fee} />
                   </>
                 )}
                 <Notice error={error} />
                 <button className="primary" disabled={busy}>
                   {busy
-                    ? "جارٍ الحفظ…"
+                    ? "جارٍ التحقق…"
                     : editing
                       ? "حفظ التعديلات"
                       : "تأكيد الطلب"}

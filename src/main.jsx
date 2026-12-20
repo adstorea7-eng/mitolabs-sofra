@@ -249,15 +249,23 @@ function Hero({ items, open, join, member }) {
     </section>
   );
 }
-function Amount({ p, member }) {
+function Amount({ p, member, highlightMember = false }) {
+  const showClub = !!member || highlightMember;
   return (
     <div className="price">
-      <strong>{money(price(p, member))}</strong>
-      {member && <del>{money(p.regular_price)}</del>}
+      <strong>{money(price(p, showClub))}</strong>
+      {showClub && <del>{money(p.regular_price)}</del>}
     </div>
   );
 }
-function Store({ items, settings, refresh, loading, error }) {
+function Store({
+  items,
+  settings,
+  refresh,
+  loading,
+  error,
+  membersOnly = false,
+}) {
   const [member, updateMember] = useSaved("member", null),
     [cart, setCart] = useSaved("basket", {}),
     [favorites, saveFav] = useSaved("favorites", []);
@@ -270,6 +278,9 @@ function Store({ items, settings, refresh, loading, error }) {
     [sort, setSort] = useState("default");
   const [warn, setWarn] = useState(""),
     [updateState, setUpdateState] = useState(null);
+  useEffect(() => {
+    if (membersOnly && !member) show("member");
+  }, [membersOnly, member]);
   async function checkUpdatesManual() {
     setUpdateState({ status: "checking", info: null, error: "" });
     try {
@@ -420,6 +431,14 @@ function Store({ items, settings, refresh, loading, error }) {
             />
           </div>
           <div className="head-links">
+            <button
+              type="button"
+              className="nav-link"
+              onClick={() => show("member")}
+            >
+              <IdCard />
+              {member ? "العضوية مفعّلة" : "لديك بطاقة عضوية؟"}
+            </button>
             {orderLink}
             <button
               type="button"
@@ -428,7 +447,7 @@ function Store({ items, settings, refresh, loading, error }) {
               title="التحقق من التحديثات"
             >
               <RefreshCw />
-              التحقق من التحديثات
+              التحديثات
             </button>
             <button
               title="المفضلة"
@@ -549,7 +568,11 @@ function Store({ items, settings, refresh, loading, error }) {
                       {name}
                     </button>
                     <div className="bar buy">
-                      <Amount p={p} member={member} />
+                      <Amount
+                        p={p}
+                        member={member}
+                        highlightMember={membersOnly}
+                      />
                       {buy(p)}
                     </div>
                   </div>
@@ -619,6 +642,8 @@ function Store({ items, settings, refresh, loading, error }) {
           products={items}
           change={change}
           settings={settings}
+          membersOnly={membersOnly}
+          onOpenMember={() => show("member")}
           onOrder={(o) => {
             setCart({});
             setInvoice(o);
@@ -650,7 +675,11 @@ function Store({ items, settings, refresh, loading, error }) {
             </small>
             {selected.description && <p>{selected.description}</p>}
             <div className="bar">
-              <Amount p={selected} member={member} />
+              <Amount
+                p={selected}
+                member={member}
+                highlightMember={membersOnly}
+              />
               {buy(selected, true)}
             </div>
             {cart[selected.id] && (
@@ -665,6 +694,19 @@ function Store({ items, settings, refresh, loading, error }) {
   );
 }
 function App() {
+  const [pathname, setPathname] = useState(location.pathname);
+  useEffect(() => {
+    if (
+      location.pathname === "/" &&
+      new URLSearchParams(location.search).get("member") === "1"
+    ) {
+      history.replaceState(null, "", "/members");
+      setPathname("/members");
+    }
+    const onPop = () => setPathname(location.pathname);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   const data = useRequest(
     async () => {
       const [settings, items] = await Promise.all([
@@ -683,17 +725,18 @@ function App() {
     [],
     { settings: defaults, items: [] },
   );
-  // Public storefront uses standard lightweight fetch (no Realtime WebSocket)
+  // Public storefronts (/ and /members) use standard lightweight fetch (no Realtime WebSocket)
   // to support 2000+ concurrent shoppers. Realtime stays enabled in /admin only.
   const { items, settings } = data.value;
   useEffect(() => {
     document.title = settings.company_name + " | " + settings.brand_name;
   }, [settings]);
+  const isMembers = pathname.startsWith("/members");
   return (
     <Suspense fallback={<Busy />}>
-      {location.pathname.startsWith("/admin") ? (
+      {pathname.startsWith("/admin") ? (
         <Admin settings={settings} refresh={data.refresh} />
-      ) : location.pathname.startsWith("/my-orders") ? (
+      ) : pathname.startsWith("/my-orders") ? (
         <Orders products={items} settings={settings} refresh={data.refresh} />
       ) : (
         <Store
@@ -702,6 +745,7 @@ function App() {
           refresh={data.refresh}
           loading={data.loading}
           error={data.error}
+          membersOnly={isMembers}
         />
       )}
     </Suspense>

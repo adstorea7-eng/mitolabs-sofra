@@ -678,6 +678,15 @@ dialog::backdrop {
   border: 1px solid #f7b89c;
   font-weight: 550;
 }
+.top-stock-alert {
+  background: #fff3eb;
+  color: #9e3512;
+  border: 1px solid #f7b89c;
+  position: sticky;
+  top: 8px;
+  z-index: 3;
+  flex-wrap: wrap;
+}
 .card-verify-group {
   gap: 8px;
 }

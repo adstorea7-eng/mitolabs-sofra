@@ -230,17 +230,44 @@ Deno.serve(async (req: Request) => {
 
       const { data: items } = await dbAdmin
         .from("order_items")
-        .select("product_name, quantity, unit_price, line_total")
+        .select("product_id, product_name, quantity, unit_price, line_total")
         .eq("order_id", order.id);
+
+      const productIds = [...new Set((items || []).map((i) => i.product_id).filter(Boolean))];
+      const stockMap = new Map<string, { stock_quantity: number; low_stock_threshold: number; name: string }>();
+      if (productIds.length) {
+        const { data: prods } = await dbAdmin
+          .from("products")
+          .select("id, name, stock_quantity, low_stock_threshold")
+          .in("id", productIds);
+        for (const p of prods || []) {
+          stockMap.set(p.id, {
+            stock_quantity: Number(p.stock_quantity ?? 0),
+            low_stock_threshold: Number(p.low_stock_threshold ?? 10),
+            name: String(p.name || ""),
+          });
+        }
+      }
 
       const priceType = order.is_member_pricing
         ? `عضو موثّق${order.card_number ? ` (بطاقة: ${esc(order.card_number)})` : ""}`
         : "زبون عادي";
 
-      const itemLines = (items || []).map(
-        (i) =>
-          `• ${esc(i.product_name)} × <b>${Number(i.quantity)}</b> (${money(i.line_total)})`,
-      );
+      const lowStockProducts: { name: string; stock: number; threshold: number }[] = [];
+      const seenLow = new Set<string>();
+      const itemLines = (items || []).map((i) => {
+        const info = stockMap.get(i.product_id);
+        const remText = info ? ` — المتبقي بالمخزن: <b>${info.stock_quantity}</b>` : "";
+        if (info && !seenLow.has(i.product_id) && info.stock_quantity <= info.low_stock_threshold) {
+          seenLow.add(i.product_id);
+          lowStockProducts.push({
+            name: info.name || String(i.product_name),
+            stock: info.stock_quantity,
+            threshold: info.low_stock_threshold,
+          });
+        }
+        return `• ${esc(i.product_name)} × <b>${Number(i.quantity)}</b> (${money(i.line_total)})${remText}`;
+      });
 
       const lines = [
         `<b>🛍️ طلب جديد #${esc(order.order_number)}</b>`,
@@ -262,14 +289,39 @@ Deno.serve(async (req: Request) => {
       }
       lines.push(``, `<a href="${ADMIN_URL}">🔗 فتح لوحة التحكم</a>`);
 
+      const chatId = String(settings.telegram_chat_id).trim();
       await telegramApi(token, "sendMessage", {
-        chat_id: String(settings.telegram_chat_id).trim(),
+        chat_id: chatId,
         text: lines.join("\n"),
         parse_mode: "HTML",
         disable_web_page_preview: true,
       });
 
-      return json({ ok: true, sent: true });
+      // Separate low-stock import alert (best-effort, never fails the main notification)
+      if (lowStockProducts.length) {
+        try {
+          const alertLines = [
+            `<b>⚠️ تنبيه نقص مخزون — وقت الاستيراد</b>`,
+            `━━━━━━━━━━━━━━`,
+            ...lowStockProducts.map((p) => {
+              const status = p.stock === 0 ? "نفد من المخزن" : `متبقي <b>${p.stock}</b> فقط`;
+              return `• <b>${esc(p.name)}</b>\n  الحالة: ${status} (حد التنبيه: ${p.threshold})`;
+            }),
+            ``,
+            `<a href="${ADMIN_URL}">🔗 مراجعة المخزون في لوحة التحكم</a>`,
+          ];
+          await telegramApi(token, "sendMessage", {
+            chat_id: chatId,
+            text: alertLines.join("\n"),
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+          });
+        } catch {
+          // Non-blocking alert failure
+        }
+      }
+
+      return json({ ok: true, sent: true, low_stock_alerts: lowStockProducts.length });
     }
 
     if (action === "new_member") {

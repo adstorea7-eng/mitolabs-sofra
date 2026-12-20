@@ -106,8 +106,14 @@ export default function Admin({ settings, refresh }) {
 }
 function Dashboard({ settings, refresh }) {
   const [page, go] = useState(0),
-    [revision, tick] = useState(0);
+    [revision, tick] = useState(0),
+    [onlyLowStock, setOnlyLowStock] = useState(false);
   const stats = useRequest(() => check(sb.rpc("store_stats")), [], {});
+  const soldTotals = useRequest(
+    () => check(sb.rpc("admin_product_sold_totals")),
+    [revision],
+    {},
+  );
   const catalog = useRequest(
     () =>
       check(
@@ -123,16 +129,20 @@ function Dashboard({ settings, refresh }) {
   function reload() {
     tick((v) => v + 1);
     stats.refresh();
+    soldTotals.refresh();
     catalog.refresh();
     refresh();
   }
   useLive(sb, "orders,members,products,store_settings", reload, 45000);
-  const low = catalog.value.filter((i) => i.is_active && i.stock_quantity <= 5);
+  const thresholdOf = (i) => Number(i.low_stock_threshold ?? 10);
+  const low = catalog.value.filter(
+    (i) => i.is_active && i.stock_quantity <= thresholdOf(i),
+  );
   const numbers = [
     ["المبيعات المكتملة", money(stats.value.sales || 0), Wallet, 1],
     ["طلبات جديدة", stats.value.orders, ReceiptText, 1],
     ["بطاقات للمراجعة", stats.value.members, Users, 2],
-    ["مخزون منخفض", stats.value.low, AlertTriangle, 3],
+    ["نواقص المخزون", low.length, AlertTriangle, 3],
   ];
   return (
     <div className="admin">
@@ -152,6 +162,26 @@ function Dashboard({ settings, refresh }) {
         </div>
       </header>
       <main className="wrap stack">
+        {low.length > 0 && (
+          <div role="alert" className="alert top-stock-alert bar">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={20} />
+              <strong>
+                تنبيه استيراد: يوجد {low.length} منتجات قاربت على النفاد أو نفدت
+              </strong>
+            </div>
+            <button
+              type="button"
+              className="outline"
+              onClick={() => {
+                setOnlyLowStock(true);
+                go(3);
+              }}
+            >
+              عرض النواقص
+            </button>
+          </div>
+        )}
         <div className="bar">
           <h1>لوحة التحكم</h1>
           <button className="icon" aria-label="تحديث" onClick={reload}>
@@ -163,19 +193,29 @@ function Dashboard({ settings, refresh }) {
             <button
               className={page === i ? "chosen" : ""}
               key={t}
-              onClick={() => go(i)}
+              onClick={() => {
+                if (i === 3) setOnlyLowStock(false);
+                go(i);
+              }}
             >
               <Icon />
               {t}
             </button>
           ))}
         </div>
-        <Notice error={stats.error || catalog.error} />
+        <Notice error={stats.error || catalog.error || soldTotals.error} />
         {!page && (
           <>
             <div className="metrics">
               {numbers.map(([title, n, Icon, p]) => (
-                <button className="panel" key={title} onClick={() => go(p)}>
+                <button
+                  className="panel"
+                  key={title}
+                  onClick={() => {
+                    if (p === 3 && low.length > 0) setOnlyLowStock(true);
+                    go(p);
+                  }}
+                >
                   <Icon />
                   <p>{title}</p>
                   <h2>{n ?? "—"}</h2>
@@ -187,9 +227,16 @@ function Dashboard({ settings, refresh }) {
                 <h2>أصناف تحتاج للتوريد</h2>
                 {low.map((p) => (
                   <div className="bar" key={p.id}>
-                    {p.name}
-                    <span className="badge rejected">
-                      {p.stock_quantity || "نفد"}
+                    <span>{p.name}</span>
+                    <span
+                      className={
+                        "badge " +
+                        (p.stock_quantity === 0 ? "rejected" : "pending")
+                      }
+                    >
+                      {p.stock_quantity === 0
+                        ? "نفد من المخزن"
+                        : `قريب ينتهي — متبقي ${p.stock_quantity}`}
                     </span>
                   </div>
                 ))}
@@ -207,7 +254,14 @@ function Dashboard({ settings, refresh }) {
           />
         )}
         {page === 2 && <Members revision={revision} reload={reload} />}
-        {page === 3 && <Products rows={catalog.value} reload={reload} />}
+        {page === 3 && (
+          <Products
+            rows={catalog.value}
+            soldTotals={soldTotals.value || {}}
+            onlyLowInit={onlyLowStock}
+            reload={reload}
+          />
+        )}
         {page === 4 && <Preferences settings={settings} reload={reload} />}
       </main>
     </div>
@@ -237,7 +291,8 @@ function Pager({ page, total, setPage, size }) {
 function AdminOrders({ overview, settings, revision, reload }) {
   const [filter, setFilter] = useState(""),
     [page, setPage] = useState(0),
-    [invoice, setInvoice] = useState(null);
+    [invoice, setInvoice] = useState(null),
+    [ok, setOk] = useState("");
   const { busy, run, error } = useAction(),
     size = overview ? 5 : 20;
   const orders = useRequest(
@@ -281,6 +336,25 @@ function AdminOrders({ overview, settings, revision, reload }) {
       reload();
     });
   }
+  const resetPin = (p) =>
+    run(async () => {
+      if (
+        !confirm(
+          "تصفير الرمز السري للرقم " +
+            p +
+            "؟ سيتمكن صاحبه من إنشاء رمز جديد عند طلبه القادم.",
+        )
+      )
+        return;
+      const res = await check(
+        sb.rpc("admin_reset_customer_pin", { p_phone: p }),
+      );
+      setOk(
+        res?.deleted
+          ? "تم تصفير الرمز السري للرقم " + p
+          : "لا يوجد رمز سري محفوظ لهذا الرقم حالياً",
+      );
+    });
   return (
     <section className="stack">
       <div className="bar">
@@ -305,7 +379,7 @@ function AdminOrders({ overview, settings, revision, reload }) {
           </select>
         )}
       </div>
-      <Notice error={error || orders.error} />
+      <Notice error={error || orders.error} ok={ok} />
       {orders.loading ? (
         <Busy />
       ) : !orders.value.data.length ? (
@@ -339,6 +413,15 @@ function AdminOrders({ overview, settings, revision, reload }) {
               <strong className="me-auto">{money(o.total_amount)}</strong>
               <button className="outline" onClick={() => setInvoice(o)}>
                 الفاتورة والطباعة
+              </button>
+              <button
+                type="button"
+                className="outline"
+                disabled={busy}
+                onClick={resetPin(o.customer_phone)}
+              >
+                <Lock />
+                تصفير الرمز السري
               </button>
               {nextStatus[o.status] && (
                 <>
@@ -481,11 +564,42 @@ function Members({ revision, reload }) {
         );
       const { data, count, error } = await q;
       if (error) throw error;
-      return { data, count };
+      let pinPhones = [];
+      const phoneList = [...new Set((data || []).map((m) => m.phone).filter(Boolean))];
+      if (phoneList.length) {
+        try {
+          pinPhones =
+            (await check(
+              sb.rpc("admin_phones_with_pins", { p_phones: phoneList }),
+            )) || [];
+        } catch {}
+      }
+      return { data, count, pinPhones };
     },
     [page, query, pending, revision],
-    { data: [], count: 0 },
+    { data: [], count: 0, pinPhones: [] },
   );
+  const pinSet = new Set(members.value.pinPhones || []);
+  const resetPin = (p) =>
+    run(async () => {
+      if (
+        !confirm(
+          "تصفير الرمز السري للرقم " +
+            p +
+            "؟ سيتمكن صاحبه من إنشاء رمز جديد عند طلبه القادم.",
+        )
+      )
+        return;
+      const res = await check(
+        sb.rpc("admin_reset_customer_pin", { p_phone: p }),
+      );
+      success(
+        res?.deleted
+          ? "تم تصفير الرمز السري للرقم " + p
+          : "لا يوجد رمز سري محفوظ لهذا الرقم حالياً",
+      );
+      reload();
+    });
   function change(id, status) {
     return run(async () => {
       await check(
@@ -582,6 +696,9 @@ function Members({ revision, reload }) {
               </div>
               <div className="actions">
                 <b dir="ltr">{m.phone}</b> • بطاقة {m.card_number}
+                {pinSet.has(m.phone) && (
+                  <span className="badge good">محمي برمز PIN</span>
+                )}
               </div>
               {m.status === "pending" && m.card_image_url && (
                 <CardImage path={m.card_image_url} />
@@ -617,6 +734,15 @@ function Members({ revision, reload }) {
                     </button>
                   )
                 )}
+                <button
+                  type="button"
+                  className="outline"
+                  disabled={busy}
+                  onClick={resetPin(m.phone)}
+                >
+                  <Lock />
+                  تصفير الرمز السري
+                </button>
               </div>
             </div>
           ))}
@@ -669,6 +795,7 @@ const fields = [
   ["regular_price", "السعر العادي"],
   ["member_price", "سعر العضو"],
   ["stock_quantity", "المخزون"],
+  ["low_stock_threshold", "حد التنبيه"],
 ];
 function Prices({ p }) {
   return fields.map(([k, t]) => (
@@ -677,9 +804,9 @@ function Prices({ p }) {
       label={t}
       type="number"
       min={0}
-      step={k === "stock_quantity" ? 1 : "0.01"}
+      step={k === "stock_quantity" || k === "low_stock_threshold" ? 1 : "0.01"}
       name={k}
-      defaultValue={p[k] ?? 0}
+      defaultValue={p[k] ?? (k === "low_stock_threshold" ? 10 : 0)}
     />
   ));
 }
@@ -693,7 +820,12 @@ function Bulk({ initial, close, reload }) {
       const row = Object.fromEntries(
         fields.map(([k]) => [k, Number(values.get(k + p.id))]),
       );
-      if (fields.some(([k]) => row[k] !== Number(p[k])))
+      if (
+        fields.some(
+          ([k]) =>
+            row[k] !== Number(p[k] ?? (k === "low_stock_threshold" ? 10 : 0)),
+        )
+      )
         changes.push({
           id: p.id,
           ...row,
@@ -734,8 +866,14 @@ function Bulk({ initial, close, reload }) {
                         name={k + p.id}
                         type="number"
                         min={0}
-                        step={k === "stock_quantity" ? 1 : "0.01"}
-                        defaultValue={p[k]}
+                        step={
+                          k === "stock_quantity" || k === "low_stock_threshold"
+                            ? 1
+                            : "0.01"
+                        }
+                        defaultValue={
+                          p[k] ?? (k === "low_stock_threshold" ? 10 : 0)
+                        }
                         required
                       />
                     </td>
@@ -753,12 +891,19 @@ function Bulk({ initial, close, reload }) {
     </Modal>
   );
 }
-function Products({ rows, reload }) {
+function Products({ rows, soldTotals = {}, onlyLowInit = false, reload }) {
   const [p, edit] = useState(null),
     [term, search] = useState(""),
     [bulk, open] = useState(false),
+    [onlyLow, setOnlyLow] = useState(onlyLowInit),
     [ok, success] = useState("");
+  useEffect(() => {
+    setOnlyLow(onlyLowInit);
+  }, [onlyLowInit]);
   const { busy, error, run, setError } = useAction();
+  const thresholdOf = (i) => Number(i.low_stock_threshold ?? 10);
+  const isLow = (i) => i.is_active && i.stock_quantity <= thresholdOf(i);
+  const lowCount = rows.filter(isLow).length;
   const save = run(async (e) => {
     const { picture, visible, ...values } = Object.fromEntries(
       new FormData(e.currentTarget),
@@ -766,6 +911,10 @@ function Products({ rows, reload }) {
     const image_url = picture.size ? await upload(picture) : p.image_url;
     const record = {
       ...values,
+      regular_price: Number(values.regular_price),
+      member_price: Number(values.member_price),
+      stock_quantity: Number(values.stock_quantity),
+      low_stock_threshold: Number(values.low_stock_threshold ?? 10),
       image_url,
       is_active: !!visible,
       updated_at: new Date().toISOString(),
@@ -799,15 +948,37 @@ function Products({ rows, reload }) {
     setError("");
     success("");
   }
+  const filtered = rows.filter(
+    (i) =>
+      (!onlyLow || isLow(i)) &&
+      normalize(i.name + " " + i.category).includes(normalize(term)),
+  );
   return (
     <>
       <div className="actions">
-        <button className="primary" onClick={() => start({ is_active: true })}>
+        <button
+          className="primary"
+          onClick={() => start({ is_active: true, low_stock_threshold: 10 })}
+        >
           <Plus />
           إضافة منتج
         </button>
         <button className="outline" onClick={() => open(true)}>
           التعديل السريع
+        </button>
+      </div>
+      <div className="tabs">
+        <button
+          className={!onlyLow ? "active" : ""}
+          onClick={() => setOnlyLow(false)}
+        >
+          الكل ({rows.length})
+        </button>
+        <button
+          className={onlyLow ? "active" : ""}
+          onClick={() => setOnlyLow(true)}
+        >
+          نواقص المخزون ({lowCount})
         </button>
       </div>
       <input
@@ -817,39 +988,59 @@ function Products({ rows, reload }) {
         onChange={(e) => search(e.target.value)}
       />
       <Notice error={!p && error} ok={ok} />
-      <div className="inventory">
-        {rows
-          .filter((i) =>
-            normalize(i.name + " " + i.category).includes(normalize(term)),
-          )
-          .map((i) => (
-            <div key={i.id} className="panel bar">
-              <img src={i.image_url} alt="" loading="lazy" />
-              <div className="grow">
-                <strong>{i.name}</strong>
-                <p>
-                  {i.is_active ? "المخزون " + i.stock_quantity : "مخفي"} •{" "}
-                  {money(i.regular_price)} / {money(i.member_price)}
-                </p>
+      {!filtered.length ? (
+        <div className="empty panel">لا توجد منتجات مطابقة</div>
+      ) : (
+        <div className="inventory">
+          {filtered.map((i) => {
+            const sold = Number(soldTotals[i.id] || 0);
+            const thr = thresholdOf(i);
+            const out = i.is_active && i.stock_quantity === 0;
+            const near = i.is_active && i.stock_quantity > 0 && i.stock_quantity <= thr;
+            return (
+              <div key={i.id} className="panel bar">
+                <img src={i.image_url} alt="" loading="lazy" />
+                <div className="grow stack gap-1">
+                  <div className="bar">
+                    <strong>{i.name}</strong>
+                    {out ? (
+                      <span className="badge rejected">نفد من المخزن</span>
+                    ) : near ? (
+                      <span className="badge pending">
+                        قريب ينتهي — وقت الاستيراد
+                      </span>
+                    ) : !i.is_active ? (
+                      <span className="badge">مخفي</span>
+                    ) : null}
+                  </div>
+                  <p>
+                    المتبقي: <b>{i.stock_quantity}</b> • المباع / المحجوز:{" "}
+                    <b>{sold}</b> • حد التنبيه: <b>{thr}</b>
+                  </p>
+                  <p>
+                    {money(i.regular_price)} / {money(i.member_price)}
+                  </p>
+                </div>
+                <button
+                  className="icon"
+                  aria-label="تعديل"
+                  onClick={() => start(i)}
+                >
+                  <Pencil />
+                </button>
+                <button
+                  className="icon liked"
+                  aria-label="حذف"
+                  disabled={busy}
+                  onClick={remove(i)}
+                >
+                  <Trash2 />
+                </button>
               </div>
-              <button
-                className="icon"
-                aria-label="تعديل"
-                onClick={() => start(i)}
-              >
-                <Pencil />
-              </button>
-              <button
-                className="icon liked"
-                aria-label="حذف"
-                disabled={busy}
-                onClick={remove(i)}
-              >
-                <Trash2 />
-              </button>
-            </div>
-          ))}
-      </div>
+            );
+          })}
+        </div>
+      )}
       {bulk && (
         <Bulk
           initial={rows}
@@ -892,7 +1083,7 @@ function Products({ rows, reload }) {
               required={!p.id}
               accept="image/jpeg,image/webp,image/png"
             />
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <Prices p={p} />
             </div>
             <label className="actions">
