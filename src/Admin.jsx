@@ -738,10 +738,16 @@ function Members({ revision, reload }) {
         )
       )
         return;
-      await check(
+      const res = await check(
         sb.rpc("admin_delete_rejected_member", { p_member_id: m.id }),
       );
-      success("تم حذف العضوية المرفوضة نهائياً");
+      if (!res?.ok || !(res?.deleted_count > 0))
+        throw Error("تعذّر حذف العضوية المرفوضة — حاول مرة أخرى");
+      success(
+        res.pin_deleted
+          ? "تم حذف العضوية المرفوضة والرمز السري غير المرتبط بطلبات نهائياً"
+          : "تم حذف العضوية المرفوضة نهائياً",
+      );
       members.refresh();
       reload();
     });

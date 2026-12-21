@@ -50,14 +50,20 @@ export function Membership({ member, onChange, close }) {
     const f = Object.fromEntries(new FormData(e.currentTarget));
     if (join) {
       const row = memberRow(f.full_name, f.phone, f.card_number);
-      if ((await lookup(row.phone)).found)
-        throw Error("رقم الهاتف مسجّل مسبقًا");
+      const existing = await lookup(row.phone);
+      if (existing?.found && existing.status === "approved")
+        throw Error("هذا الرقم موثّق بالفعل — يمكنك الدخول مباشرة");
+      if (existing?.found && existing.status === "pending")
+        throw Error("لديك طلب توثيق قيد المراجعة حالياً");
+      if (existing?.found && existing.status === "suspended")
+        throw Error("هذا الرقم موقوف حالياً — تواصل مع إدارة المتجر");
       const url = await upload(f.file, true);
-      await check(
-        db
-          .from("members")
-          .insert({ ...row, status: "pending", card_image_url: url }),
-      );
+      await rpc("submit_membership_request", {
+        p_full_name: row.full_name,
+        p_phone: row.phone,
+        p_card_number: row.card_number,
+        p_card_image_url: url,
+      });
       notifyTelegram({
         action: "new_member",
         card_number: row.card_number || "",
