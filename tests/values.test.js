@@ -14,7 +14,7 @@ import {
   parseReleasePayload,
 } from "../src/utils/updater.js";
 import {
-  PICKUP_GROUPS,
+  groupPickupPoints,
   INVALID_CITY_MESSAGE,
   formatCityAddress,
 } from "../src/utils/cities.js";
@@ -157,20 +157,28 @@ test("app updater compares semver and extracts APK download URL", () => {
   assert.equal(same.hasUpdate, false);
 });
 test("city pickup groups validate and format addresses accurately", () => {
-  assert.equal(PICKUP_GROUPS.length, 7);
-  assert.equal(formatCityAddress("طرابلس"), "طرابلس");
-  assert.equal(formatCityAddress("بنغازي", "قرب المستشفى"), "بنغازي — قرب المستشفى");
-  assert.equal(formatCityAddress("الزاوية"), "الزاوية — نقطة استلام: صبراتة");
+  const rows = [
+    { hub_name: "طرابلس", city_name: "طرابلس", is_active: true },
+    { hub_name: "صبراتة", city_name: "صبراتة", is_active: true },
+    { hub_name: "صبراتة", city_name: "الزاوية", is_active: false },
+    { hub_name: "بنغازي", city_name: "بنغازي", is_active: true },
+    { hub_name: "بنغازي", city_name: "الكفرة", is_active: true },
+  ];
+  const groups = groupPickupPoints(rows.filter((r) => r.is_active));
+  assert.equal(groups.length, 3);
+  assert.equal(formatCityAddress("طرابلس", "", rows), "طرابلس");
   assert.equal(
-    formatCityAddress("الكفرة", "الحي الشرقي"),
+    formatCityAddress("بنغازي", "قرب المستشفى", rows),
+    "بنغازي — قرب المستشفى",
+  );
+  assert.equal(
+    formatCityAddress("الكفرة", "الحي الشرقي", rows),
     "الكفرة — نقطة استلام: بنغازي — الحي الشرقي",
   );
-  assert.equal(
-    formatCityAddress("الزنتان"),
-    "الزنتان — نقطة استلام: غريان - الجبل الغربي",
-  );
-  assert.throws(() => formatCityAddress(""), { message: INVALID_CITY_MESSAGE });
-  assert.throws(() => formatCityAddress("مدينة عشوائية"), {
+  assert.throws(() => formatCityAddress("الزاوية", "", rows), {
+    message: INVALID_CITY_MESSAGE,
+  });
+  assert.throws(() => formatCityAddress("", "", rows), {
     message: INVALID_CITY_MESSAGE,
   });
 });

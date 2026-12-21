@@ -30,7 +30,7 @@ import {
   resolveCheckoutPricing,
 } from "./utils/values";
 import {
-  PICKUP_GROUPS,
+  groupPickupPoints,
   INVALID_CITY_MESSAGE,
   formatCityAddress,
 } from "./utils/cities";
@@ -302,10 +302,34 @@ export function Basket({
     [cardLookup, setCardLookup] = useState(null),
     [memberValid, setMemberValid] = useState(true),
     [pinPrompt, setPinPrompt] = useState(null),
-    [pendingForm, setPendingForm] = useState(null);
+    [pendingForm, setPendingForm] = useState(null),
+    [pickupRows, setPickupRows] = useState([]),
+    [pickupLoading, setPickupLoading] = useState(false);
   const cacheRef = useRef(new Map()),
     cardSeq = useRef(0);
   const { run, error, busy, setError } = useAction();
+
+  useEffect(() => {
+    if (!checkout || editing) return;
+    let active = true;
+    setPickupLoading(true);
+    db.from("pickup_points")
+      .select("id, hub_name, city_name, is_active, sort_order")
+      .eq("is_active", true)
+      .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: true })
+      .then(({ data, error }) => {
+        if (active && !error) setPickupRows(data || []);
+      })
+      .finally(() => {
+        if (active) setPickupLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [checkout, editing]);
+
+  const pickupGroups = groupPickupPoints(pickupRows);
 
   const verifyCard = useCallback(async (rawCard) => {
     const card = digits(rawCard);
@@ -418,7 +442,11 @@ export function Basket({
     }
     const p_customer_phone = phone(f.phone);
     if (!f.city) throw Error(INVALID_CITY_MESSAGE);
-    const formattedAddress = formatCityAddress(f.city, f.address_detail);
+    const formattedAddress = formatCityAddress(
+      f.city,
+      f.address_detail,
+      pickupRows,
+    );
     if (member && (await lookup(member.card_number)).status !== "approved")
       throw Error("تغيّرت حالة البطاقة. أعد فتح المتجر لتحديث الأسعار.");
     const cardToUse = member?.card_number || digits(cardInput) || null;
@@ -666,11 +694,20 @@ export function Basket({
                       onChange={(e) => setPhoneInput(e.target.value)}
                     />
                     <Field label="المدينة / نقطة الاستلام">
-                      <select name="city" required defaultValue="">
+                      <select
+                        name="city"
+                        required
+                        defaultValue=""
+                        disabled={pickupLoading}
+                      >
                         <option value="" disabled>
-                          اختر المدينة / نقطة الاستلام…
+                          {pickupLoading
+                            ? "جارٍ تحميل المدن المتاحة…"
+                            : pickupGroups.length
+                              ? "اختر المدينة / نقطة الاستلام…"
+                              : "لا توجد مدن متاحة حالياً"}
                         </option>
-                        {PICKUP_GROUPS.map((g) => (
+                        {pickupGroups.map((g) => (
                           <optgroup key={g.hub} label={g.label}>
                             {g.cities.map((c) => (
                               <option key={c} value={c}>

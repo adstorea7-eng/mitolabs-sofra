@@ -22,6 +22,7 @@ import {
   Store,
   PauseCircle,
   PlayCircle,
+  MapPin,
 } from "lucide-react";
 import {
   admin as sb,
@@ -45,12 +46,14 @@ import {
 import { Back, Brand, Busy, Field, Invoice, Modal, Notice, Status } from "./ui";
 import { MemberFields } from "./Checkout";
 import ExternalSales from "./ExternalSales";
+import PickupPoints from "./PickupPoints";
 const tabs = [
   ["نظرة عامة", ChartColumn],
   ["الطلبات", ReceiptText],
   ["العضويات", Users],
   ["المنتجات والمخزون", Package],
   ["البيع خارج المتجر", Store],
+  ["نقاط الاستلام", MapPin],
   ["الإعدادات", Settings],
 ];
 const PRESET_MONTHLY_CLOSED =
@@ -142,7 +145,7 @@ function Dashboard({ settings, refresh }) {
     catalog.refresh();
     refresh();
   }
-  useLive(sb, "orders,members,products,store_settings", reload, 45000);
+  useLive(sb, "orders,members,products,store_settings,pickup_points", reload, 45000);
   const thresholdOf = (i) => Number(i.low_stock_threshold ?? 10);
   const low = catalog.value.filter(
     (i) => i.is_active && i.stock_quantity <= thresholdOf(i),
@@ -229,7 +232,7 @@ function Dashboard({ settings, refresh }) {
                     : "طلبات الأعضاء موقوفة"}
               </strong>
             </div>
-            <button type="button" className="outline" onClick={() => go(5)}>
+            <button type="button" className="outline" onClick={() => go(6)}>
               إدارة الإيقاف
             </button>
           </div>
@@ -335,7 +338,8 @@ function Dashboard({ settings, refresh }) {
             reload={reload}
           />
         )}
-        {page === 5 && <Preferences settings={settings} reload={reload} />}
+        {page === 5 && <PickupPoints revision={revision} reload={reload} />}
+        {page === 6 && <Preferences settings={settings} reload={reload} />}
       </main>
     </div>
   );

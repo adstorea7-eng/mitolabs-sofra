@@ -1,52 +1,32 @@
-export const PICKUP_GROUPS = [
-  {
-    hub: "طرابلس",
-    label: "1. نقطة استلام طرابلس",
-    cities: ["طرابلس"],
-  },
-  {
-    hub: "صبراتة",
-    label: "2. نقطة استلام صبراتة",
-    cities: ["صبراتة", "الزاوية"],
-  },
-  {
-    hub: "مصراتة",
-    label: "3. نقطة استلام مصراتة",
-    cities: ["مصراتة", "زليتن", "الخمس", "سرت"],
-  },
-  {
-    hub: "بنغازي",
-    label: "4. نقطة استلام بنغازي",
-    cities: ["بنغازي", "اجدابيا", "درنة", "البيضاء", "طبرق", "الكفرة"],
-  },
-  {
-    hub: "سبها",
-    label: "5. نقطة استلام سبها",
-    cities: ["سبها", "اوباري"],
-  },
-  {
-    hub: "ترهونة",
-    label: "6. نقطة استلام ترهونة",
-    cities: ["ترهونة", "بني وليد"],
-  },
-  {
-    hub: "غريان - الجبل الغربي",
-    label: "7. نقطة استلام غريان - الجبل الغربي",
-    cities: ["غريان - الجبل الغربي", "جالو", "الزنتان"],
-  },
-];
-
-export const CITY_TO_HUB = Object.fromEntries(
-  PICKUP_GROUPS.flatMap((g) => g.cities.map((c) => [c, g.hub])),
-);
-
 export const INVALID_CITY_MESSAGE =
-  "يرجى اختيار المدينة / نقطة الاستلام من القائمة المعتمدة";
+  "عذراً، هذه المدينة غير متاحة حالياً — يرجى اختيار مدينة من القائمة المعتمدة";
 
-export function formatCityAddress(city, detail = "") {
+export function groupPickupPoints(rows = []) {
+  const map = new Map();
+  for (const r of rows) {
+    const hub = String(r.hub_name || "").trim();
+    const city = String(r.city_name || "").trim();
+    if (!hub || !city) continue;
+    if (!map.has(hub)) {
+      map.set(hub, { hub, cities: [], rows: [] });
+    }
+    const g = map.get(hub);
+    if (!g.cities.includes(city)) g.cities.push(city);
+    g.rows.push(r);
+  }
+  return Array.from(map.values()).map((g, idx) => ({
+    ...g,
+    label: `${idx + 1}. نقطة استلام ${g.hub}`,
+  }));
+}
+
+export function formatCityAddress(city, detail = "", activeRows = []) {
   const c = String(city ?? "").trim();
-  const hub = CITY_TO_HUB[c];
-  if (!hub) throw Error(INVALID_CITY_MESSAGE);
+  const match = activeRows.find(
+    (r) => r.is_active !== false && String(r.city_name || "").trim() === c,
+  );
+  if (!match) throw Error(INVALID_CITY_MESSAGE);
+  const hub = String(match.hub_name || "").trim();
   const base = c === hub ? c : `${c} — نقطة استلام: ${hub}`;
   const extra = String(detail ?? "").trim();
   return extra ? `${base} — ${extra}` : base;
