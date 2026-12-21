@@ -687,6 +687,23 @@ dialog::backdrop {
   z-index: 3;
   flex-wrap: wrap;
 }
+.pause-banner {
+  background: #fff1ed;
+  color: #8f2217;
+  border: 1px solid #f0b3a8;
+  padding: 14px 16px;
+}
+.pause-banner strong {
+  color: #8f2217;
+}
+.pause-banner small {
+  color: #7c3f36;
+}
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .card-verify-group {
   gap: 8px;
 }

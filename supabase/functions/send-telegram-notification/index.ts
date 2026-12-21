@@ -202,6 +202,37 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    if (action === "low_stock_alert") {
+      if (!(await requireAdmin())) {
+        return json({ ok: false, error: "غير مصرّح لك بهذا الإجراء" }, 401);
+      }
+      if (!settings.telegram_enabled || !String(settings.telegram_chat_id || "").trim()) {
+        return json({ ok: true, skipped: true });
+      }
+      const list = Array.isArray(body?.items) ? body.items : [];
+      if (!list.length) return json({ ok: true, skipped: true });
+      const alertLines = [
+        `<b>⚠️ تنبيه نقص مخزون — وقت الاستيراد</b>`,
+        `<i>(بعد عملية بيع خارج المتجر)</i>`,
+        `━━━━━━━━━━━━━━`,
+        ...list.map((p: Record<string, unknown>) => {
+          const stock = Number(p?.stock ?? 0);
+          const thr = Number(p?.threshold ?? 10);
+          const status = stock === 0 ? "نفد من المخزن" : `متبقي <b>${stock}</b> فقط`;
+          return `• <b>${esc(p?.name)}</b>\n  الحالة: ${status} (حد التنبيه: ${thr})`;
+        }),
+        ``,
+        `<a href="${ADMIN_URL}">🔗 مراجعة المخزون في لوحة التحكم</a>`,
+      ];
+      await telegramApi(token, "sendMessage", {
+        chat_id: String(settings.telegram_chat_id).trim(),
+        text: alertLines.join("\n"),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+      });
+      return json({ ok: true, sent: true });
+    }
+
     if (action === "new_order") {
       if (!settings.telegram_enabled || !String(settings.telegram_chat_id || "").trim()) {
         return json({ ok: true, skipped: true });

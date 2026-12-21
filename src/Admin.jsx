@@ -19,6 +19,9 @@ import {
   Pencil,
   Trash2,
   Send,
+  Store,
+  PauseCircle,
+  PlayCircle,
 } from "lucide-react";
 import {
   admin as sb,
@@ -41,13 +44,19 @@ import {
 } from "./utils/values";
 import { Back, Brand, Busy, Field, Invoice, Modal, Notice, Status } from "./ui";
 import { MemberFields } from "./Checkout";
+import ExternalSales from "./ExternalSales";
 const tabs = [
   ["نظرة عامة", ChartColumn],
   ["الطلبات", ReceiptText],
   ["العضويات", Users],
-  ["المنتجات", Package],
+  ["المنتجات والمخزون", Package],
+  ["البيع خارج المتجر", Store],
   ["الإعدادات", Settings],
 ];
+const PRESET_MONTHLY_CLOSED =
+  "نعتذر، لقد تأخرت عن موعد التسجيل والطلب لهذا الشهر، وقد نفدت الكمية المتاحة وتم إغلاق الطلبات حالياً. يُرجى الانتظار حتى فتح باب الطلب لاستهلاك الشهر القادم.";
+const PRESET_TEMP_CLOSED =
+  "المتجر مغلق مؤقتاً حالياً، سنعود لاستقبال طلباتكم قريباً.";
 function Login({ settings }) {
   const { run, busy, error } = useAction();
   return (
@@ -109,8 +118,8 @@ function Dashboard({ settings, refresh }) {
     [revision, tick] = useState(0),
     [onlyLowStock, setOnlyLowStock] = useState(false);
   const stats = useRequest(() => check(sb.rpc("store_stats")), [], {});
-  const soldTotals = useRequest(
-    () => check(sb.rpc("admin_product_sold_totals")),
+  const breakdown = useRequest(
+    () => check(sb.rpc("admin_product_stock_breakdown")),
     [revision],
     {},
   );
@@ -129,7 +138,7 @@ function Dashboard({ settings, refresh }) {
   function reload() {
     tick((v) => v + 1);
     stats.refresh();
-    soldTotals.refresh();
+    breakdown.refresh();
     catalog.refresh();
     refresh();
   }
@@ -138,12 +147,37 @@ function Dashboard({ settings, refresh }) {
   const low = catalog.value.filter(
     (i) => i.is_active && i.stock_quantity <= thresholdOf(i),
   );
-  const numbers = [
-    ["المبيعات المكتملة", money(stats.value.sales || 0), Wallet, 1],
-    ["طلبات جديدة", stats.value.orders, ReceiptText, 1],
-    ["بطاقات للمراجعة", stats.value.members, Users, 2],
-    ["نواقص المخزون", low.length, AlertTriangle, 3],
+  const st = stats.value || {};
+  const memberCards = [
+    ["العدد الكلي للعضويات", st.members_total ?? "—", Users],
+    ["المقبولة والموثّقة", st.members_approved ?? "—", Check],
+    ["بانتظار الموافقة", st.members_pending ?? "—", AlertTriangle],
+    ["المرفوضة", st.members_rejected ?? "—", X],
   ];
+  const salesCards = [
+    [
+      "مبيعات اليوم المكتملة (التطبيق)",
+      money(st.today_completed_sales || 0),
+      `${st.today_completed_count ?? 0} طلب مكتمل`,
+    ],
+    [
+      "مبيعات الشهر الحالي المكتملة (التطبيق)",
+      money(st.month_completed_sales || 0),
+      `${st.month_completed_count ?? 0} طلب مكتمل`,
+    ],
+    [
+      "الإجمالي الكلي المكتمل (التطبيق)",
+      money(st.all_completed_sales ?? st.sales ?? 0),
+      `${st.all_completed_count ?? 0} طلب مكتمل`,
+    ],
+    [
+      "طلبات قيد الانتظار / نواقص المخزون",
+      `${st.orders ?? 0} / ${low.length}`,
+      "اضغط على التبويب للمراجعة",
+    ],
+  ];
+  const anyPaused =
+    !!settings.pause_regular_orders || !!settings.pause_member_orders;
   return (
     <div className="admin">
       <header>
@@ -182,6 +216,24 @@ function Dashboard({ settings, refresh }) {
             </button>
           </div>
         )}
+        {anyPaused && (
+          <div role="alert" className="alert pending bar">
+            <div className="flex items-center gap-2">
+              <PauseCircle size={20} />
+              <strong>
+                حالة استقبال الطلبات:{" "}
+                {settings.pause_regular_orders && settings.pause_member_orders
+                  ? "المتجر متوقف بالكامل (العادي + الأعضاء)"
+                  : settings.pause_regular_orders
+                    ? "طلبات الزبائن العاديين موقوفة"
+                    : "طلبات الأعضاء موقوفة"}
+              </strong>
+            </div>
+            <button type="button" className="outline" onClick={() => go(5)}>
+              إدارة الإيقاف
+            </button>
+          </div>
+        )}
         <div className="bar">
           <h1>لوحة التحكم</h1>
           <button className="icon" aria-label="تحديث" onClick={reload}>
@@ -203,24 +255,37 @@ function Dashboard({ settings, refresh }) {
             </button>
           ))}
         </div>
-        <Notice error={stats.error || catalog.error || soldTotals.error} />
+        <Notice error={stats.error || catalog.error || breakdown.error} />
         {!page && (
           <>
-            <div className="metrics">
-              {numbers.map(([title, n, Icon, p]) => (
-                <button
-                  className="panel"
-                  key={title}
-                  onClick={() => {
-                    if (p === 3 && low.length > 0) setOnlyLowStock(true);
-                    go(p);
-                  }}
-                >
-                  <Icon />
-                  <p>{title}</p>
-                  <h2>{n ?? "—"}</h2>
-                </button>
-              ))}
+            <div className="panel stack">
+              <h2>المبيعات المكتملة — التطبيق فقط (بدون البيع الخارجي)</h2>
+              <div className="metrics">
+                {salesCards.map(([title, val, sub]) => (
+                  <div className="panel" key={title}>
+                    <Wallet />
+                    <p>{title}</p>
+                    <h2>{val}</h2>
+                    <small>{sub}</small>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="panel stack">
+              <h2>إحصائيات العضويات</h2>
+              <div className="metrics">
+                {memberCards.map(([title, n, Icon]) => (
+                  <button
+                    className="panel"
+                    key={title}
+                    onClick={() => go(2)}
+                  >
+                    <Icon />
+                    <p>{title}</p>
+                    <h2>{n}</h2>
+                  </button>
+                ))}
+              </div>
             </div>
             {low.length > 0 && (
               <div className="panel stack">
@@ -235,7 +300,7 @@ function Dashboard({ settings, refresh }) {
                       }
                     >
                       {p.stock_quantity === 0
-                        ? "نفد من المخزن"
+                        ? "نفد من المخزن — مخفي عن الزبائن"
                         : `قريب ينتهي — متبقي ${p.stock_quantity}`}
                     </span>
                   </div>
@@ -257,12 +322,19 @@ function Dashboard({ settings, refresh }) {
         {page === 3 && (
           <Products
             rows={catalog.value}
-            soldTotals={soldTotals.value || {}}
+            breakdown={breakdown.value || {}}
             onlyLowInit={onlyLowStock}
             reload={reload}
           />
         )}
-        {page === 4 && <Preferences settings={settings} reload={reload} />}
+        {page === 4 && (
+          <ExternalSales
+            products={catalog.value}
+            revision={revision}
+            reload={reload}
+          />
+        )}
+        {page === 5 && <Preferences settings={settings} reload={reload} />}
       </main>
     </div>
   );
@@ -290,11 +362,20 @@ function Pager({ page, total, setPage, size }) {
 }
 function AdminOrders({ overview, settings, revision, reload }) {
   const [filter, setFilter] = useState(""),
+    [term, setTerm] = useState(""),
+    [query, setQuery] = useState(""),
     [page, setPage] = useState(0),
     [invoice, setInvoice] = useState(null),
     [ok, setOk] = useState("");
   const { busy, run, error } = useAction(),
     size = overview ? 5 : 20;
+  useEffect(() => {
+    const id = setTimeout(() => {
+      setPage(0);
+      setQuery(term.replace(/[^\p{L}\p{N} -]/gu, "").trim());
+    }, 250);
+    return () => clearTimeout(id);
+  }, [term]);
   const orders = useRequest(
     async () => {
       let q = sb
@@ -303,13 +384,36 @@ function AdminOrders({ overview, settings, revision, reload }) {
         .order("created_at", { ascending: false })
         .range(page * size, (page + 1) * size - 1);
       if (filter) q = q.eq("status", filter);
+      if (query) {
+        const ors = [
+          "customer_name.ilike.%" + query + "%",
+          "customer_phone.ilike.%" + query + "%",
+          "card_number.ilike.%" + query + "%",
+        ];
+        if (/^\d+$/.test(query)) ors.push("order_number.eq." + query);
+        q = q.or(ors.join(","));
+      }
       const { data, count, error } = await q;
       if (error) throw error;
       return { data, count };
     },
-    [revision, page, filter],
+    [revision, page, filter, query],
     { data: [], count: 0 },
   );
+  const deleteOrder = (o) =>
+    run(async () => {
+      if (
+        !confirm(
+          "هل أنت متأكد من حذف هذا الطلب (#" +
+            o.order_number +
+            ") نهائياً؟ لا يمكن التراجع عن هذا الإجراء. (لن تتغير كميات المخزون لأنها استُرجعت مسبقاً عند الإلغاء).",
+        )
+      )
+        return;
+      await check(sb.rpc("admin_delete_cancelled_order", { p_order_id: o.id }));
+      setOk("تم حذف الطلب #" + o.order_number + " نهائياً دون تعديل المخزون");
+      reload();
+    });
   function change(o, cancel) {
     return run(async () => {
       if (cancel) {
@@ -357,26 +461,34 @@ function AdminOrders({ overview, settings, revision, reload }) {
     });
   return (
     <section className="stack">
-      <div className="bar">
+      <div className="bar flex-wrap">
         <h2>
           {overview ? "أحدث الطلبات" : "الطلبات (" + orders.value.count + ")"}
         </h2>
         {!overview && (
-          <select
-            className="fit"
-            value={filter}
-            onChange={(e) => {
-              setFilter(e.target.value);
-              setPage(0);
-            }}
-          >
-            <option value="">كل الحالات</option>
-            {statuses.map((k) => (
-              <option key={k} value={k}>
-                {labels[k]}
-              </option>
-            ))}
-          </select>
+          <div className="actions grow justify-end">
+            <input
+              type="search"
+              placeholder="بحث بالاسم أو الهاتف أو البطاقة أو رقم الفاتورة"
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+            />
+            <select
+              className="fit"
+              value={filter}
+              onChange={(e) => {
+                setFilter(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">كل الحالات</option>
+              {statuses.map((k) => (
+                <option key={k} value={k}>
+                  {labels[k]}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
       </div>
       <Notice error={error || orders.error} ok={ok} />
@@ -423,6 +535,17 @@ function AdminOrders({ overview, settings, revision, reload }) {
                 <Lock />
                 تصفير الرمز السري
               </button>
+              {(o.status === "cancelled" || o.status === "rejected") && (
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={deleteOrder(o)}
+                >
+                  <Trash2 />
+                  حذف نهائي
+                </button>
+              )}
               {nextStatus[o.status] && (
                 <>
                   <button
@@ -600,6 +723,20 @@ function Members({ revision, reload }) {
       );
       reload();
     });
+  const deleteRejected = (m) =>
+    run(async () => {
+      if (
+        !confirm(
+          "هل أنت متأكد من حذف هذه العضوية المرفوضة نهائياً؟ لا يمكن التراجع عن هذا الإجراء",
+        )
+      )
+        return;
+      await check(
+        sb.rpc("admin_delete_rejected_member", { p_member_id: m.id }),
+      );
+      success("تم حذف العضوية المرفوضة نهائياً");
+      reload();
+    });
   function change(id, status) {
     return run(async () => {
       await check(
@@ -733,6 +870,17 @@ function Members({ revision, reload }) {
                       إيقاف العضوية
                     </button>
                   )
+                )}
+                {m.status === "rejected" && (
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={busy}
+                    onClick={deleteRejected(m)}
+                  >
+                    <Trash2 />
+                    حذف نهائي
+                  </button>
                 )}
                 <button
                   type="button"
@@ -891,7 +1039,7 @@ function Bulk({ initial, close, reload }) {
     </Modal>
   );
 }
-function Products({ rows, soldTotals = {}, onlyLowInit = false, reload }) {
+function Products({ rows, breakdown = {}, onlyLowInit = false, reload }) {
   const [p, edit] = useState(null),
     [term, search] = useState(""),
     [bulk, open] = useState(false),
@@ -993,18 +1141,23 @@ function Products({ rows, soldTotals = {}, onlyLowInit = false, reload }) {
       ) : (
         <div className="inventory">
           {filtered.map((i) => {
-            const sold = Number(soldTotals[i.id] || 0);
+            const b = breakdown[i.id] || {};
+            const soldApp = Number(b.sold || 0);
+            const reserved = Number(b.reserved || 0);
+            const extSold = Number(b.external_sold || 0);
             const thr = thresholdOf(i);
-            const out = i.is_active && i.stock_quantity === 0;
-            const near = i.is_active && i.stock_quantity > 0 && i.stock_quantity <= thr;
+            const out = i.stock_quantity <= 0;
+            const near = !out && i.is_active && i.stock_quantity <= thr;
             return (
               <div key={i.id} className="panel bar">
                 <img src={i.image_url} alt="" loading="lazy" />
                 <div className="grow stack gap-1">
-                  <div className="bar">
+                  <div className="bar flex-wrap">
                     <strong>{i.name}</strong>
                     {out ? (
-                      <span className="badge rejected">نفد من المخزن</span>
+                      <span className="badge rejected">
+                        نفد من المخزن — مخفي عن الزبائن
+                      </span>
                     ) : near ? (
                       <span className="badge pending">
                         قريب ينتهي — وقت الاستيراد
@@ -1014,8 +1167,15 @@ function Products({ rows, soldTotals = {}, onlyLowInit = false, reload }) {
                     ) : null}
                   </div>
                   <p>
-                    المتبقي: <b>{i.stock_quantity}</b> • المباع / المحجوز:{" "}
-                    <b>{sold}</b> • حد التنبيه: <b>{thr}</b>
+                    المتبقي بالمخزن: <b>{i.stock_quantity}</b> • المباع فعلياً:{" "}
+                    <b>{soldApp}</b> • المحجوز: <b>{reserved}</b>
+                    {extSold > 0 && (
+                      <>
+                        {" "}
+                        • خارج المتجر: <b>{extSold}</b>
+                      </>
+                    )}{" "}
+                    • حد التنبيه: <b>{thr}</b>
                   </p>
                   <p>
                     {money(i.regular_price)} / {money(i.member_price)}
@@ -1110,12 +1270,34 @@ function Preferences({ settings: s, reload }) {
     [tgEnabled, setTgEnabled] = useState(s.telegram_enabled ?? true),
     [tgChatId, setTgChatId] = useState(s.telegram_chat_id || ""),
     [tgBusy, setTgBusy] = useState(""),
-    [tgMsg, setTgMsg] = useState({ ok: "", error: "", botUrl: "" });
+    [tgMsg, setTgMsg] = useState({ ok: "", error: "", botUrl: "" }),
+    [pauseReg, setPauseReg] = useState(!!s.pause_regular_orders),
+    [pauseMem, setPauseMem] = useState(!!s.pause_member_orders),
+    [pauseRegMsg, setPauseRegMsg] = useState(
+      s.pause_regular_message || PRESET_MONTHLY_CLOSED,
+    ),
+    [pauseMemMsg, setPauseMemMsg] = useState(
+      s.pause_member_message || PRESET_MONTHLY_CLOSED,
+    ),
+    [pauseDur, setPauseDur] = useState(s.pause_duration_text || "");
 
   useEffect(() => {
     setTgEnabled(s.telegram_enabled ?? true);
     setTgChatId(s.telegram_chat_id || "");
-  }, [s.telegram_enabled, s.telegram_chat_id]);
+    setPauseReg(!!s.pause_regular_orders);
+    setPauseMem(!!s.pause_member_orders);
+    setPauseRegMsg(s.pause_regular_message || PRESET_MONTHLY_CLOSED);
+    setPauseMemMsg(s.pause_member_message || PRESET_MONTHLY_CLOSED);
+    setPauseDur(s.pause_duration_text || "");
+  }, [
+    s.telegram_enabled,
+    s.telegram_chat_id,
+    s.pause_regular_orders,
+    s.pause_member_orders,
+    s.pause_regular_message,
+    s.pause_member_message,
+    s.pause_duration_text,
+  ]);
 
   async function runTelegram(action) {
     setTgBusy(action);
@@ -1164,6 +1346,11 @@ function Preferences({ settings: s, reload }) {
         data.whatsapp_number = phone(data.whatsapp_number).replace(/^0/, "218");
         data.telegram_enabled = !!tgEnabled;
         data.telegram_chat_id = tgChatId.trim();
+        data.pause_regular_orders = !!pauseReg;
+        data.pause_member_orders = !!pauseMem;
+        data.pause_regular_message = pauseRegMsg.trim() || PRESET_MONTHLY_CLOSED;
+        data.pause_member_message = pauseMemMsg.trim() || PRESET_MONTHLY_CLOSED;
+        data.pause_duration_text = pauseDur.trim();
         await check(
           sb
             .from("store_settings")
@@ -1209,6 +1396,88 @@ function Preferences({ settings: s, reload }) {
         min="0"
         defaultValue={s.delivery_fee}
       />
+      <section className="update-box stack">
+        <h3>التحكم في استقبال الطلبات / إيقاف المتجر</h3>
+        <div className="actions">
+          <button
+            type="button"
+            className={pauseReg ? "danger" : "outline"}
+            onClick={() => setPauseReg(!pauseReg)}
+          >
+            {pauseReg ? <PauseCircle /> : <PlayCircle />}
+            الزبائن العاديون: {pauseReg ? "موقوف" : "مفتوح"}
+          </button>
+          <button
+            type="button"
+            className={pauseMem ? "danger" : "outline"}
+            onClick={() => setPauseMem(!pauseMem)}
+          >
+            {pauseMem ? <PauseCircle /> : <PlayCircle />}
+            الأعضاء فقط: {pauseMem ? "موقوف" : "مفتوح"}
+          </button>
+          <button
+            type="button"
+            className={pauseReg && pauseMem ? "primary" : "danger"}
+            onClick={() => {
+              const allPaused = pauseReg && pauseMem;
+              setPauseReg(!allPaused);
+              setPauseMem(!allPaused);
+            }}
+          >
+            {pauseReg && pauseMem ? <PlayCircle /> : <PauseCircle />}
+            {pauseReg && pauseMem
+              ? "تشغيل المتجر بالكامل"
+              : "إيقاف المتجر بالكامل"}
+          </button>
+        </div>
+        <div className="preset-row">
+          <small>نصوص جاهزة سريعة:</small>
+          <button
+            type="button"
+            className="outline"
+            onClick={() => {
+              setPauseRegMsg(PRESET_MONTHLY_CLOSED);
+              setPauseMemMsg(PRESET_MONTHLY_CLOSED);
+            }}
+          >
+            انتهاء حصة الشهر / نفاد البضاعة
+          </button>
+          <button
+            type="button"
+            className="outline"
+            onClick={() => {
+              setPauseRegMsg(PRESET_TEMP_CLOSED);
+              setPauseMemMsg(PRESET_TEMP_CLOSED);
+            }}
+          >
+            عطلة / إغلاق مؤقت
+          </button>
+        </div>
+        <Field label="رسالة الإيقاف للزبائن العاديين">
+          <textarea
+            value={pauseRegMsg}
+            onChange={(e) => setPauseRegMsg(e.target.value)}
+            maxLength={500}
+          />
+        </Field>
+        <Field label="رسالة الإيقاف للأعضاء">
+          <textarea
+            value={pauseMemMsg}
+            onChange={(e) => setPauseMemMsg(e.target.value)}
+            maxLength={500}
+          />
+        </Field>
+        <Field
+          label="مدة الإيقاف أو موعد العودة (اختياري)"
+          placeholder="مثال: لمدة أسبوع أو بداية الشهر القادم"
+          name="pause_duration_text"
+          required={false}
+          maxLength={120}
+          value={pauseDur}
+          onChange={(e) => setPauseDur(e.target.value)}
+        />
+        <small>اضغط «حفظ الإعدادات» بالأسفل لتطبيق حالة الإيقاف والرسائل فوراً.</small>
+      </section>
       <section className="update-box stack">
         <h3>إشعارات التلجرام</h3>
         <label className="actions">

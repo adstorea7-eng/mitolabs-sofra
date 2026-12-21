@@ -353,6 +353,16 @@ function Store({
   }
   const close = () => show("");
   const count = Object.values(cart).reduce((a, b) => a + b, 0);
+  const isMemberContext = membersOnly || !!member;
+  const pausedForViewer = isMemberContext
+    ? !!settings.pause_member_orders
+    : !!settings.pause_regular_orders;
+  const pauseMessage = isMemberContext
+    ? settings.pause_member_message ||
+      "نعتذر، تم إيقاف استقبال طلبات الأعضاء حالياً."
+    : settings.pause_regular_message ||
+      "نعتذر، تم إيقاف استقبال الطلبات حالياً.";
+  const pauseDuration = String(settings.pause_duration_text || "").trim();
   const choices = Array.from(
     new Set([...Object.keys(categories), ...items.map((i) => i.category)]),
   ).filter((c) => c === "الكل" || items.some((p) => p.category === c));
@@ -462,6 +472,14 @@ function Store({
         </div>
       </header>
       <main className="wrap home">
+        {pausedForViewer && (
+          <div role="alert" className="alert pause-banner stack gap-1 mb-4">
+            <strong>{pauseMessage}</strong>
+            {pauseDuration && (
+              <small>مدة الإيقاف / موعد العودة: {pauseDuration}</small>
+            )}
+          </div>
+        )}
         {!q && !favoriteOnly && (
           <Hero
             items={items}
@@ -716,6 +734,7 @@ function App() {
             .from("products")
             .select()
             .eq("is_active", true)
+            .gt("stock_quantity", 0)
             .order("created_at", { ascending: false })
             .order("id"),
         ),

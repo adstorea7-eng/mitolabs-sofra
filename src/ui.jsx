@@ -19,6 +19,13 @@ export const defaults = {
   whatsapp_number: "218935806964",
   telegram_enabled: true,
   telegram_chat_id: "",
+  pause_regular_orders: false,
+  pause_member_orders: false,
+  pause_regular_message:
+    "نعتذر، لقد تأخرت عن موعد التسجيل والطلب لهذا الشهر، وقد نفدت الكمية المتاحة وتم إغلاق الطلبات حالياً. يُرجى الانتظار حتى فتح باب الطلب لاستهلاك الشهر القادم.",
+  pause_member_message:
+    "نعتذر، لقد تأخرت عن موعد التسجيل والطلب لهذا الشهر، وقد نفدت الكمية المتاحة وتم إغلاق الطلبات حالياً. يُرجى الانتظار حتى فتح باب الطلب لاستهلاك الشهر القادم.",
+  pause_duration_text: "",
 };
 export function Brand({ settings: s = defaults }) {
   return (

@@ -383,6 +383,18 @@ export function Basket({
     phoneLookup: null,
   });
   const club = pricing.isMemberPricing;
+  const effectiveIsMember = club || (!editing && membersOnly && !!member);
+  const pausedHere =
+    !editing &&
+    (effectiveIsMember
+      ? !!settings.pause_member_orders
+      : !!settings.pause_regular_orders);
+  const pauseText = effectiveIsMember
+    ? settings.pause_member_message ||
+      "نعتذر، تم إيقاف استقبال طلبات الأعضاء حالياً."
+    : settings.pause_regular_message ||
+      "نعتذر، تم إيقاف استقبال الطلبات حالياً.";
+  const pauseDur = String(settings.pause_duration_text || "").trim();
   const rows = products.filter((p) => cart[p.id] > 0),
     fee = editing?.delivery_fee ?? settings.delivery_fee;
   const sum = rows.reduce((acc, p) => acc + cart[p.id] * price(p, club), 0);
@@ -732,12 +744,22 @@ export function Basket({
                   </>
                 )}
                 <Notice error={error} />
-                <button className="primary" disabled={busy}>
+                {pausedHere && (
+                  <div role="alert" className="alert pause-banner stack gap-1">
+                    <strong>{pauseText}</strong>
+                    {pauseDur && (
+                      <small>مدة الإيقاف / موعد العودة: {pauseDur}</small>
+                    )}
+                  </div>
+                )}
+                <button className="primary" disabled={busy || pausedHere}>
                   {busy
                     ? "جارٍ التحقق…"
                     : editing
                       ? "حفظ التعديلات"
-                      : "تأكيد الطلب"}
+                      : pausedHere
+                        ? "استقبال الطلبات موقوف حالياً"
+                        : "تأكيد الطلب"}
                 </button>
                 {!editing && (
                   <button
