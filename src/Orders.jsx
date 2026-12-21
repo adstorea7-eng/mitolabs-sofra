@@ -109,7 +109,6 @@ export default function Orders({ settings, products, refresh }) {
                 dir="ltr"
                 minLength={4}
                 maxLength={6}
-                pattern="[0-9]{4,6}"
                 placeholder="••••"
               />
             </label>

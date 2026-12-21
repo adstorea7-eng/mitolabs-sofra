@@ -220,7 +220,6 @@ export function Membership({ member, onChange, close }) {
                   dir="ltr"
                   minLength={4}
                   maxLength={6}
-                  pattern="[0-9]{4,6}"
                   placeholder="••••"
                 />
                 {!pinStatus?.has_pin && (
@@ -232,7 +231,6 @@ export function Membership({ member, onChange, close }) {
                     dir="ltr"
                     minLength={4}
                     maxLength={6}
-                    pattern="[0-9]{4,6}"
                     placeholder="••••"
                   />
                 )}
@@ -529,7 +527,6 @@ export function Basket({
             dir="ltr"
             minLength={4}
             maxLength={6}
-            pattern="[0-9]{4,6}"
             placeholder="••••"
           />
           {isFirst && (
@@ -541,7 +538,6 @@ export function Basket({
               dir="ltr"
               minLength={4}
               maxLength={6}
-              pattern="[0-9]{4,6}"
               placeholder="••••"
             />
           )}
