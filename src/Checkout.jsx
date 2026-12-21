@@ -29,6 +29,11 @@ import {
   INVALID_CARD_MESSAGE,
   resolveCheckoutPricing,
 } from "./utils/values";
+import {
+  PICKUP_GROUPS,
+  INVALID_CITY_MESSAGE,
+  formatCityAddress,
+} from "./utils/cities";
 
 export function Membership({ member, onChange, close }) {
   const [join, setJoin] = useState(false),
@@ -414,6 +419,8 @@ export function Basket({
       return;
     }
     const p_customer_phone = phone(f.phone);
+    if (!f.city) throw Error(INVALID_CITY_MESSAGE);
+    const formattedAddress = formatCityAddress(f.city, f.address_detail);
     if (member && (await lookup(member.card_number)).status !== "approved")
       throw Error("تغيّرت حالة البطاقة. أعد فتح المتجر لتحديث الأسعار.");
     const cardToUse = member?.card_number || digits(cardInput) || null;
@@ -423,7 +430,7 @@ export function Basket({
     setPendingForm({
       customer_name: f.name.trim(),
       customer_phone: p_customer_phone,
-      customer_address: f.address.trim(),
+      customer_address: formattedAddress,
       card_number: cardToUse,
       notes: f.notes.trim(),
       items: p_items,
@@ -662,13 +669,30 @@ export function Basket({
                       value={phoneInput}
                       onChange={(e) => setPhoneInput(e.target.value)}
                     />
+                    <Field label="المدينة / نقطة الاستلام">
+                      <select name="city" required defaultValue="">
+                        <option value="" disabled>
+                          اختر المدينة / نقطة الاستلام…
+                        </option>
+                        {PICKUP_GROUPS.map((g) => (
+                          <optgroup key={g.hub} label={g.label}>
+                            {g.cities.map((c) => (
+                              <option key={c} value={c}>
+                                {c === g.hub
+                                  ? `${c} (نقطة استلام رئيسية)`
+                                  : `${c} — نقطة استلام: ${g.hub}`}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </Field>
                     <Field
-                      label="عنوان التوصيل"
-                      name="address"
-                      minLength={3}
-                      autoComplete="street-address"
-                      maxLength={300}
-                      placeholder="المدينة، المنطقة، أقرب نقطة دالّة"
+                      label="تفاصيل إضافية للعنوان / أقرب نقطة دالّة (اختياري)"
+                      name="address_detail"
+                      required={false}
+                      maxLength={200}
+                      placeholder="المنطقة، الشارع، أو أقرب نقطة دالّة"
                     />
                     {!member && (
                       <div className="stack card-verify-group">

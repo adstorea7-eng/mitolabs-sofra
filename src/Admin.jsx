@@ -390,6 +390,7 @@ function AdminOrders({ overview, settings, revision, reload }) {
           "customer_name.ilike.%" + query + "%",
           "customer_phone.ilike.%" + query + "%",
           "card_number.ilike.%" + query + "%",
+          "customer_address.ilike.%" + query + "%",
         ];
         if (/^\d+$/.test(query)) ors.push("order_number.eq." + query);
         q = q.or(ors.join(","));
@@ -470,7 +471,7 @@ function AdminOrders({ overview, settings, revision, reload }) {
           <div className="actions grow justify-end">
             <input
               type="search"
-              placeholder="بحث بالاسم أو الهاتف أو البطاقة أو رقم الفاتورة"
+              placeholder="بحث بالاسم أو الهاتف أو البطاقة أو المدينة أو رقم الفاتورة"
               value={term}
               onChange={(e) => setTerm(e.target.value)}
             />

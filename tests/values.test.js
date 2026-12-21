@@ -13,6 +13,11 @@ import {
   compareVersions,
   parseReleasePayload,
 } from "../src/utils/updater.js";
+import {
+  PICKUP_GROUPS,
+  INVALID_CITY_MESSAGE,
+  formatCityAddress,
+} from "../src/utils/cities.js";
 test("Libyan phone formats and spreadsheet numbers", () => {
   for (const raw of [
     "+218 91 123 4567",
@@ -150,4 +155,22 @@ test("app updater compares semver and extracts APK download URL", () => {
 
   const same = parseReleasePayload({ tag_name: "v1.0.0", assets: [] }, "1.0.0");
   assert.equal(same.hasUpdate, false);
+});
+test("city pickup groups validate and format addresses accurately", () => {
+  assert.equal(PICKUP_GROUPS.length, 7);
+  assert.equal(formatCityAddress("طرابلس"), "طرابلس");
+  assert.equal(formatCityAddress("بنغازي", "قرب المستشفى"), "بنغازي — قرب المستشفى");
+  assert.equal(formatCityAddress("الزاوية"), "الزاوية — نقطة استلام: صبراتة");
+  assert.equal(
+    formatCityAddress("الكفرة", "الحي الشرقي"),
+    "الكفرة — نقطة استلام: بنغازي — الحي الشرقي",
+  );
+  assert.equal(
+    formatCityAddress("الزنتان"),
+    "الزنتان — نقطة استلام: غريان - الجبل الغربي",
+  );
+  assert.throws(() => formatCityAddress(""), { message: INVALID_CITY_MESSAGE });
+  assert.throws(() => formatCityAddress("مدينة عشوائية"), {
+    message: INVALID_CITY_MESSAGE,
+  });
 });
