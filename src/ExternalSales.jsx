@@ -1,8 +1,19 @@
 import React, { useState, useMemo } from "react";
-import { Plus, Trash2, Store, X } from "lucide-react";
+import { Capacitor, registerPlugin } from "@capacitor/core";
+import {
+  Plus,
+  Trash2,
+  Store,
+  X,
+  ReceiptText,
+  Printer,
+  MessageCircle,
+  Copy,
+  Check,
+} from "lucide-react";
 import { admin as sb, check, useAction, useRequest, adminTelegram } from "./api";
-import { Busy, Field, Modal, Notice } from "./ui";
-import { money } from "./utils/values";
+import { Brand, Busy, Field, Modal, Notice, defaults } from "./ui";
+import { date, money } from "./utils/values";
 
 const todayTripoli = () =>
   new Intl.DateTimeFormat("en-CA", {
@@ -13,9 +24,174 @@ const todayTripoli = () =>
   }).format(new Date());
 
 const typeLabel = { retail: "قطاعي", wholesale: "جملة" };
+const fullTypeLabel = {
+  retail: "بيع خارجي — قطاعي",
+  wholesale: "بيع خارجي — جملة",
+};
+const extRef = (sale) =>
+  "EXT-" + (1000 + Number(sale?.sale_number || 0));
 
-export default function ExternalSales({ products, revision, reload }) {
+function formatWhatsAppPhone(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("00218")) return digits.slice(2);
+  if (digits.startsWith("218")) return digits;
+  if (digits.startsWith("09") && digits.length === 10) return "218" + digits.slice(1);
+  if (digits.startsWith("9") && digits.length === 9) return "218" + digits;
+  return digits;
+}
+
+function ExternalInvoice({ sale, settings = defaults, close }) {
+  const [copied, setCopied] = useState(false);
+  const ref = extRef(sale);
+  const typeText = fullTypeLabel[sale.sale_type] || "بيع خارجي";
+  const timeText = sale.created_at ? date(sale.created_at) : sale.sale_date;
+  const details = [
+    ["التاريخ", timeText],
+    ["نوع البيع", typeText],
+    sale.customer_name && ["الاسم / المحل", sale.customer_name],
+    sale.customer_phone && ["الهاتف", sale.customer_phone],
+    sale.customer_address && ["العنوان", sale.customer_address],
+  ].filter(Boolean);
+
+  const items = Array.isArray(sale.items) ? sale.items : [];
+  const invoiceText = [
+    settings.company_name,
+    settings.brand_name,
+    `فاتورة بيع خارجي رقم #${ref}`,
+    ...details.map(([k, v]) => `${k} • ${v}`),
+    "",
+    ...items.map(
+      (i) =>
+        `${i.product_name} × ${i.quantity} × ${money(i.unit_price)} = ${money(i.line_total)}`,
+    ),
+    "",
+    `إجمالي الكمية: ${sale.total_quantity}`,
+    `الإجمالي النهائي: ${money(sale.total_amount)}`,
+    sale.note ? `ملاحظات: ${sale.note}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const waTarget = formatWhatsAppPhone(sale.customer_phone);
+  const waHref =
+    "https://wa.me/" +
+    waTarget +
+    "?text=" +
+    encodeURIComponent(invoiceText);
+
+  async function copyInvoice() {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(invoiceText);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = invoiceText;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2200);
+    } catch {}
+  }
+
+  return (
+    <Modal title="الفاتورة الإلكترونية — بيع خارج المتجر" close={close} wide>
+      <article className="invoice stack">
+        <div className="bar flex-wrap">
+          <Brand settings={settings} />
+          <div className="text-left stack gap-1">
+            <h2 dir="ltr">فاتورة #{ref}</h2>
+            <span
+              className={
+                "badge " + (sale.sale_type === "wholesale" ? "pending" : "good")
+              }
+            >
+              {typeText}
+            </span>
+          </div>
+        </div>
+        <div className="details">
+          {details.map(([k, v]) => (
+            <div key={k}>
+              <small>{k}</small>
+              <b dir="auto">{v}</b>
+            </div>
+          ))}
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>المنتج</th>
+              <th>السعر</th>
+              <th>الكمية</th>
+              <th>المجموع</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((i, n) => (
+              <tr key={i.id || n}>
+                <td>{i.product_name}</td>
+                <td>{Number(i.unit_price).toFixed(2)}</td>
+                <td>{i.quantity}</td>
+                <td>{money(i.line_total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {sale.note && <p>ملاحظات • {sale.note}</p>}
+        <div className="totals">
+          <div className="bar">
+            إجمالي الكمية<span>{sale.total_quantity}</span>
+          </div>
+          <div className="bar total">
+            الإجمالي النهائي<strong>{money(sale.total_amount)}</strong>
+          </div>
+        </div>
+        <div className="actions no-print">
+          <button
+            type="button"
+            className="primary"
+            onClick={() =>
+              Capacitor.isNativePlatform()
+                ? registerPlugin("InvoicePrint").print()
+                : window.print()
+            }
+          >
+            <Printer />
+            طباعة / حفظ PDF
+          </button>
+          <a
+            className="outline"
+            target="_blank"
+            rel="noopener noreferrer"
+            href={waHref}
+          >
+            <MessageCircle />
+            إرسال للواتساب
+          </a>
+          <button type="button" className="outline" onClick={copyInvoice}>
+            {copied ? <Check /> : <Copy />}
+            {copied ? "تم النسخ ✓" : "نسخ الفاتورة"}
+          </button>
+        </div>
+      </article>
+    </Modal>
+  );
+}
+
+export default function ExternalSales({
+  products,
+  settings = defaults,
+  revision,
+  reload,
+}) {
   const [showAdd, setShowAdd] = useState(false);
+  const [invoice, setInvoice] = useState(null);
   const [typeFilter, setTypeFilter] = useState("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -87,6 +263,9 @@ export default function ExternalSales({ products, revision, reload }) {
         p_sale_date: f.sale_date || todayTripoli(),
         p_note: f.note || "",
         p_items,
+        p_customer_name: f.customer_name || "",
+        p_customer_phone: f.customer_phone || "",
+        p_customer_address: f.customer_address || "",
       }),
     );
 
@@ -99,8 +278,9 @@ export default function ExternalSales({ products, revision, reload }) {
 
     setShowAdd(false);
     setOk(
-      `تم تسجيل عملية بيع خارجي #${res.sale_number} وخصم الكميات من المخزون بنجاح`,
+      `تم تسجيل عملية بيع خارجي #${extRef(res)} وخصم الكميات من المخزون بنجاح`,
     );
+    setInvoice(res);
     reload();
   });
 
@@ -108,18 +288,19 @@ export default function ExternalSales({ products, revision, reload }) {
     run(async () => {
       if (
         !confirm(
-          `حذف عملية البيع الخارجي #${s.sale_number} واسترجاع الكميات (${s.total_quantity}) إلى المخزون؟`,
+          `حذف عملية البيع الخارجي #${extRef(s)} واسترجاع الكميات (${s.total_quantity}) إلى المخزون؟`,
         )
       )
         return;
       await check(sb.rpc("admin_delete_external_sale", { p_sale_id: s.id }));
-      setOk(`تم حذف البيع الخارجي #${s.sale_number} وإعادة الكمية للمخزون`);
+      setOk(`تم حذف البيع الخارجي #${extRef(s)} وإعادة الكمية للمخزون`);
+      if (invoice?.id === s.id) setInvoice(null);
       reload();
     });
 
   return (
     <section className="stack">
-      <div className="bar">
+      <div className="bar flex-wrap">
         <div>
           <h2>البيع خارج المتجر (قطاعي / جملة)</h2>
           <small>
@@ -206,9 +387,10 @@ export default function ExternalSales({ products, revision, reload }) {
       ) : (
         salesReq.value.map((s) => (
           <article key={s.id} className="panel stack">
-            <div className="bar">
+            <div className="bar flex-wrap">
               <strong>
-                بيع #{s.sale_number} • {s.sale_date}
+                فاتورة #{extRef(s)} • {s.sale_date}
+                {s.customer_name ? ` • ${s.customer_name}` : ""}
               </strong>
               <span
                 className={
@@ -218,6 +400,14 @@ export default function ExternalSales({ products, revision, reload }) {
                 {typeLabel[s.sale_type] || s.sale_type}
               </span>
             </div>
+            {(s.customer_phone || s.customer_address) && (
+              <div className="actions">
+                {s.customer_phone && (
+                  <small dir="ltr">{s.customer_phone}</small>
+                )}
+                {s.customer_address && <small>{s.customer_address}</small>}
+              </div>
+            )}
             {(s.items || []).map((i) => (
               <div className="bar" key={i.id}>
                 <span>
@@ -227,20 +417,30 @@ export default function ExternalSales({ products, revision, reload }) {
               </div>
             ))}
             {s.note && <small>ملاحظة: {s.note}</small>}
-            <div className="bar total">
+            <div className="bar total flex-wrap">
               <span>
                 الكمية: <b>{s.total_quantity}</b> • الإجمالي:{" "}
                 <strong>{money(s.total_amount)}</strong>
               </span>
-              <button
-                type="button"
-                className="danger"
-                disabled={busy}
-                onClick={deleteSale(s)}
-              >
-                <Trash2 />
-                حذف وإرجاع للمخزون
-              </button>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => setInvoice(s)}
+                >
+                  <ReceiptText />
+                  فاتورة
+                </button>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={deleteSale(s)}
+                >
+                  <Trash2 />
+                  حذف وإرجاع للمخزون
+                </button>
+              </div>
             </div>
           </article>
         ))
@@ -265,6 +465,29 @@ export default function ExternalSales({ products, revision, reload }) {
                 type="date"
                 name="sale_date"
                 defaultValue={todayTripoli()}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field
+                label="اسم الزبون / المحل (اختياري)"
+                name="customer_name"
+                required={false}
+                maxLength={120}
+              />
+              <Field
+                label="رقم الهاتف (اختياري)"
+                type="tel"
+                name="customer_phone"
+                dir="ltr"
+                required={false}
+                maxLength={30}
+              />
+              <Field
+                label="العنوان (اختياري)"
+                name="customer_address"
+                required={false}
+                maxLength={200}
               />
             </div>
 
@@ -366,15 +589,25 @@ export default function ExternalSales({ products, revision, reload }) {
               })}
             </div>
 
-            <Field label="ملاحظة (اختياري — اسم الزبون أو المحل)">
+            <Field label="ملاحظة (اختياري)">
               <textarea name="note" maxLength={300} />
             </Field>
             <Notice error={error} />
             <button className="primary" disabled={busy}>
-              {busy ? "جارٍ الحفظ والخصم…" : "حفظ وخصم من المخزون"}
+              {busy
+                ? "جارٍ الحفظ والخصم…"
+                : "حفظ وخصم من المخزون وعرض الفاتورة"}
             </button>
           </form>
         </Modal>
+      )}
+
+      {invoice && (
+        <ExternalInvoice
+          sale={invoice}
+          settings={settings}
+          close={() => setInvoice(null)}
+        />
       )}
     </section>
   );

@@ -330,6 +330,7 @@ function Dashboard({ settings, refresh }) {
         {page === 4 && (
           <ExternalSales
             products={catalog.value}
+            settings={settings}
             revision={revision}
             reload={reload}
           />
