@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import {
   CheckCircle2,
   IdCard,
@@ -14,7 +14,6 @@ import {
   check,
   useAction,
   upload,
-  message,
   notifyTelegram,
 } from "./api";
 import { Modal, Notice, Field, Stepper, Totals } from "./ui";
@@ -26,8 +25,6 @@ import {
   itemList,
   digits,
   labels,
-  INVALID_CARD_MESSAGE,
-  resolveCheckoutPricing,
 } from "./utils/values";
 import {
   groupPickupPoints,
@@ -53,11 +50,8 @@ export function Membership({ member, onChange, close }) {
     const f = Object.fromEntries(new FormData(e.currentTarget));
     if (join) {
       const row = memberRow(f.full_name, f.phone, f.card_number);
-      if (
-        (await lookup(row.phone)).found ||
-        (await lookup(row.card_number)).found
-      )
-        throw Error("رقم الهاتف أو البطاقة مسجّل مسبقًا");
+      if ((await lookup(row.phone)).found)
+        throw Error("رقم الهاتف مسجّل مسبقًا");
       const url = await upload(f.file, true);
       await check(
         db
@@ -66,7 +60,7 @@ export function Membership({ member, onChange, close }) {
       );
       notifyTelegram({
         action: "new_member",
-        card_number: row.card_number,
+        card_number: row.card_number || "",
         phone: row.phone,
       });
       setDone(true);
@@ -91,7 +85,6 @@ export function Membership({ member, onChange, close }) {
     const m = await rpc("verify_member_with_pin", {
       p_phone: loginPhone,
       p_pin: pin,
-      p_card_number: f.card_number ? digits(f.card_number) : null,
     });
     if (!m.found)
       throw Error(
@@ -99,12 +92,19 @@ export function Membership({ member, onChange, close }) {
       );
     if (m.status !== "approved")
       throw Error(
-        INVALID_CARD_MESSAGE +
-          " (" +
-          (m.status === "pending" ? "البطاقة قيد المراجعة" : labels[m.status]) +
-          ").",
+        "حالة العضوية: " +
+          (m.status === "pending"
+            ? "قيد المراجعة"
+            : labels[m.status] || m.status),
       );
-    onChange(m);
+    // Keep strictly the profile tied to loginPhone
+    onChange({
+      id: m.id,
+      full_name: m.full_name,
+      phone: loginPhone,
+      card_number: m.card_number || null,
+      status: "approved",
+    });
     close();
   });
 
@@ -115,7 +115,8 @@ export function Membership({ member, onChange, close }) {
           <div className="member-card">
             <IdCard />
             <h2>{member.full_name}</h2>
-            <p>{member.card_number}</p>
+            <p dir="ltr">{member.phone}</p>
+            <p>{member.card_number || "عضو موثّق"}</p>
             <p>تم تفعيل أسعار الأعضاء</p>
           </div>
           <button
@@ -199,15 +200,6 @@ export function Membership({ member, onChange, close }) {
                     <b dir="ltr">{loginPhone}</b>
                   </span>
                 </div>
-                {!pinStatus?.has_pin && pinStatus?.requires_card_for_first_pin && (
-                  <Field
-                    label="رقم بطاقة الخصم (للتحقق من ملكية العضوية)"
-                    name="card_number"
-                    dir="auto"
-                    maxLength={60}
-                    placeholder="أدخل رقم بطاقتك"
-                  />
-                )}
                 <Field
                   label={
                     pinStatus?.has_pin
@@ -272,10 +264,10 @@ export function MemberFields() {
       <Field label="الاسم الكامل" name="full_name" minLength={2} />
       <Field label="رقم الهاتف" type="tel" name="phone" dir="ltr" />
       <Field
-        label="رقم البطاقة"
+        label="رقم البطاقة (اختياري)"
         name="card_number"
         dir="auto"
-        minLength={2}
+        required={false}
         maxLength={60}
       />
     </>
@@ -298,15 +290,11 @@ export function Basket({
   const [checkout, setCheckout] = useState(false),
     [extra, setExtra] = useState(""),
     [phoneInput, setPhoneInput] = useState(member?.phone || ""),
-    [cardInput, setCardInput] = useState(""),
-    [cardLookup, setCardLookup] = useState(null),
     [memberValid, setMemberValid] = useState(true),
     [pinPrompt, setPinPrompt] = useState(null),
     [pendingForm, setPendingForm] = useState(null),
     [pickupRows, setPickupRows] = useState([]),
     [pickupLoading, setPickupLoading] = useState(false);
-  const cacheRef = useRef(new Map()),
-    cardSeq = useRef(0);
   const { run, error, busy, setError } = useAction();
 
   useEffect(() => {
@@ -329,87 +317,21 @@ export function Basket({
     };
   }, [checkout, editing]);
 
-  const pickupGroups = groupPickupPoints(pickupRows);
-
-  const verifyCard = useCallback(async (rawCard) => {
-    const card = digits(rawCard);
-    if (!card) {
-      setCardLookup(null);
-      return;
-    }
-    if (card.length < 2) {
-      setCardLookup({ query: card, result: { found: false } });
-      return;
-    }
-    const cacheKey = "c:" + card;
-    if (cacheRef.current.has(cacheKey)) {
-      setCardLookup({ query: card, result: cacheRef.current.get(cacheKey) });
-      return;
-    }
-    const seq = ++cardSeq.current;
-    try {
-      const result = await rpc("verify_member_lookup", { p_identifier: card });
-      cacheRef.current.set(cacheKey, result);
-      if (cardSeq.current === seq) setCardLookup({ query: card, result });
-    } catch (e) {
-      if (cardSeq.current === seq)
-        setCardLookup({ query: card, error: message(e) });
-    }
-  }, []);
-
   useEffect(() => {
-    if (!checkout || editing || !member) return;
+    if (!checkout || editing || !member?.phone) return;
     let active = true;
-    rpc("verify_member_lookup", { p_identifier: member.card_number })
+    lookup(member.phone)
       .then((r) => {
-        if (active)
-          setMemberValid(
-            !!(
-              r?.found &&
-              r.status === "approved" &&
-              r.card_number === member.card_number
-            ),
-          );
+        if (active) setMemberValid(!!(r?.found && r.status === "approved"));
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [checkout, editing, member]);
+  }, [checkout, editing, member?.phone]);
 
-  useEffect(() => {
-    if (!checkout || editing || member) return;
-    const card = digits(cardInput);
-    if (!card) {
-      cardSeq.current++;
-      setCardLookup(null);
-      return;
-    }
-    if (card.length < 2) {
-      cardSeq.current++;
-      setCardLookup({ query: card, result: { found: false } });
-      return;
-    }
-    const cacheKey = "c:" + card;
-    if (cacheRef.current.has(cacheKey)) {
-      setCardLookup({ query: card, result: cacheRef.current.get(cacheKey) });
-      return;
-    }
-    const timer = setTimeout(() => verifyCard(cardInput), 480);
-    return () => clearTimeout(timer);
-  }, [checkout, editing, member, cardInput, verifyCard]);
-
-  // Privacy: never auto-unlock member pricing by phone alone without PIN!
-  const pricing = resolveCheckoutPricing({
-    editing,
-    member,
-    memberValid,
-    cardInput: checkout ? cardInput : "",
-    cardLookup,
-    phoneInput: "",
-    phoneLookup: null,
-  });
-  const club = pricing.isMemberPricing;
+  const pickupGroups = groupPickupPoints(pickupRows);
+  const club = editing ? editing.is_member_pricing : !!(member && memberValid);
   const effectiveIsMember = club || (!editing && membersOnly && !!member);
   const pausedHere =
     !editing &&
@@ -447,9 +369,8 @@ export function Basket({
       f.address_detail,
       pickupRows,
     );
-    if (member && (await lookup(member.card_number)).status !== "approved")
-      throw Error("تغيّرت حالة البطاقة. أعد فتح المتجر لتحديث الأسعار.");
-    const cardToUse = member?.card_number || digits(cardInput) || null;
+    if (member?.phone && (await lookup(member.phone)).status !== "approved")
+      throw Error("تغيّرت حالة العضوية. أعد فتح المتجر لتحديث الأسعار.");
     const status = await rpc("check_phone_pin_status", {
       p_phone: p_customer_phone,
     });
@@ -457,7 +378,6 @@ export function Basket({
       customer_name: f.name.trim(),
       customer_phone: p_customer_phone,
       customer_address: formattedAddress,
-      card_number: cardToUse,
       notes: f.notes.trim(),
       items: p_items,
     });
@@ -472,16 +392,11 @@ export function Basket({
     if (!pinPrompt?.has_pin && pin !== digits(f.pin_confirm))
       throw Error("الرمز السري وتأكيده غير متطابقين");
 
-    const cardForOrder =
-      (f.card_verify ? digits(f.card_verify) : "") ||
-      pendingForm.card_number ||
-      null;
-
     const order = await rpc("create_order_with_stock", {
       p_customer_name: pendingForm.customer_name,
       p_customer_phone: pendingForm.customer_phone,
       p_customer_address: pendingForm.customer_address,
-      p_card_number: cardForOrder,
+      p_card_number: null,
       p_notes: pendingForm.notes,
       p_items: pendingForm.items,
       p_pin: pin,
@@ -491,7 +406,7 @@ export function Basket({
     setPendingForm(null);
     onOrder({
       ...order,
-      customer_address: pendingForm.customer_address,
+      customer_address: order.customer_address || pendingForm.customer_address,
       notes: pendingForm.notes,
       id: order.order_id,
       status: "pending",
@@ -500,7 +415,6 @@ export function Basket({
 
   if (pinPrompt && pendingForm) {
     const isFirst = !pinPrompt.has_pin;
-    const needCard = isFirst && pinPrompt.requires_card_for_first_pin;
     return (
       <Modal
         title={
@@ -533,16 +447,6 @@ export function Basket({
               )}
             </span>
           </div>
-          {needCard && (
-            <Field
-              label="رقم بطاقة العضوية (للتحقق الأول مرة فقط)"
-              name="card_verify"
-              dir="auto"
-              maxLength={60}
-              defaultValue={pendingForm.card_number || ""}
-              placeholder="أدخل رقم بطاقتك المعتمدة"
-            />
-          )}
           <Field
             label={
               isFirst
@@ -727,51 +631,18 @@ export function Basket({
                       maxLength={200}
                       placeholder="المنطقة، الشارع، أو أقرب نقطة دالّة"
                     />
-                    {!member && (
-                      <div className="stack card-verify-group">
-                        <Field
-                          label="رقم بطاقة الخصم (اختياري)"
-                          name="card"
-                          dir="auto"
-                          required={false}
-                          maxLength={60}
-                          value={cardInput}
-                          onChange={(e) => setCardInput(e.target.value)}
-                          onBlur={() => verifyCard(cardInput)}
-                        />
-                        {pricing.status === "checking" && (
-                          <small className="card-checking">
-                            جارٍ التحقق من رقم البطاقة…
-                          </small>
-                        )}
-                        {pricing.status === "invalid_card" && (
-                          <div role="alert" className="alert warn-card">
-                            {pricing.message}
-                          </div>
-                        )}
-                        {pricing.status === "error" && (
-                          <Notice error={pricing.message} />
-                        )}
-                      </div>
-                    )}
-                    {member && pricing.status === "invalid_card" && (
-                      <div role="alert" className="alert warn-card">
-                        {pricing.message}
-                      </div>
-                    )}
                     <Field label="ملاحظات (اختياري)">
                       <textarea name="notes" maxLength={500} />
                     </Field>
                     <small>
-                      يُطبّق سعر العضو عند إدخال رقم بطاقة معتمدة أو تسجيل
-                      الدخول برقمك ورمزك السري. لحماية حسابك، سيُطلب رمزك السري
-                      في الخطوة التالية.
+                      يتم التحقق من العضوية وحماية حسابك تلقائياً عبر{" "}
+                      <b>رقم الهاتف + الرمز السري</b> في الخطوة التالية.
                     </small>
                     {club && (
                       <Notice
                         ok={
-                          pricing.memberName
-                            ? "تم تفعيل أسعار الأعضاء — " + pricing.memberName
+                          member?.full_name
+                            ? `تم تفعيل أسعار الأعضاء — ${member.full_name} (${member.card_number || "عضو موثّق"})`
                             : "تم تفعيل أسعار الأعضاء"
                         }
                       />

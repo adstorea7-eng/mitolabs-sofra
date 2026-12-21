@@ -657,14 +657,14 @@ async function importList(file) {
   return result;
 }
 function Members({ revision, reload }) {
-  const [pending, setPending] = useState(true),
+  const [tab, setTab] = useState("pending"),
     [term, search] = useState(""),
     [page, setPage] = useState(0),
     [modal, show] = useState(""),
     [query, setQuery] = useState(""),
     [ok, success] = useState("");
   const { busy, run, error, setError } = useAction(),
-    size = pending ? 8 : 40;
+    size = tab === "pending" ? 8 : 40;
   useEffect(() => {
     const id = setTimeout(() => {
       setPage(0);
@@ -680,7 +680,8 @@ function Members({ revision, reload }) {
         .order("created_at", { ascending: false })
         .order("id")
         .range(page * size, (page + 1) * size - 1);
-      if (pending) q = q.eq("status", "pending");
+      if (tab === "pending") q = q.eq("status", "pending");
+      if (tab === "rejected") q = q.eq("status", "rejected");
       if (query)
         q = q.or(
           "full_name.ilike.%" +
@@ -705,7 +706,7 @@ function Members({ revision, reload }) {
       }
       return { data, count, pinPhones };
     },
-    [page, query, pending, revision],
+    [page, query, tab, revision],
     { data: [], count: 0, pinPhones: [] },
   );
   const pinSet = new Set(members.value.pinPhones || []);
@@ -741,6 +742,7 @@ function Members({ revision, reload }) {
         sb.rpc("admin_delete_rejected_member", { p_member_id: m.id }),
       );
       success("تم حذف العضوية المرفوضة نهائياً");
+      members.refresh();
       reload();
     });
   function change(id, status) {
@@ -783,7 +785,7 @@ function Members({ revision, reload }) {
       return;
     await check(sb.from("members").insert(rows));
     success("تمت إضافة " + rows.length + " عضوية");
-    setPending(false);
+    setTab("all");
     show("");
     search("");
     setPage(0);
@@ -802,13 +804,17 @@ function Members({ revision, reload }) {
         </button>
       </div>
       <div className="tabs">
-        {["طلبات التوثيق المعلقة", "جميع الأعضاء"].map((t, i) => (
+        {[
+          ["pending", "طلبات التوثيق المعلقة"],
+          ["rejected", "المرفوضة"],
+          ["all", "جميع الأعضاء"],
+        ].map(([k, t]) => (
           <button
-            key={t}
-            className={pending === !i ? "active" : ""}
+            key={k}
+            className={tab === k ? "active" : ""}
             onClick={() => {
               setPage(0);
-              setPending(!i);
+              setTab(k);
             }}
           >
             {t}
@@ -830,7 +836,7 @@ function Members({ revision, reload }) {
       ) : !members.value.data.length ? (
         <div className="empty panel">لا توجد عضويات هنا</div>
       ) : (
-        <div className={pending ? "reviews" : "stack"}>
+        <div className={tab === "pending" ? "reviews" : "stack"}>
           {members.value.data.map((m) => (
             <div key={m.id} className="panel stack">
               <div className="bar">
@@ -838,7 +844,8 @@ function Members({ revision, reload }) {
                 <Status value={m.status} />
               </div>
               <div className="actions">
-                <b dir="ltr">{m.phone}</b> • بطاقة {m.card_number}
+                <b dir="ltr">{m.phone}</b> •{" "}
+                {m.card_number ? `بطاقة ${m.card_number}` : "بدون بطاقة"}
                 {pinSet.has(m.phone) && (
                   <span className="badge good">محمي برمز PIN</span>
                 )}

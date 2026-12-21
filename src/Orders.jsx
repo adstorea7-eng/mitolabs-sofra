@@ -96,7 +96,7 @@ export default function Orders({ settings, products, refresh }) {
                 required
                 dir="ltr"
                 placeholder="09xxxxxxxx"
-                defaultValue={readLocal("member", {})?.phone || ""}
+                defaultValue={readLocal("member_v2", {})?.phone || ""}
               />
             </label>
             <label className="field">

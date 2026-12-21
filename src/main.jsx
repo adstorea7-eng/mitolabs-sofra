@@ -266,9 +266,14 @@ function Store({
   error,
   membersOnly = false,
 }) {
-  const [member, updateMember] = useSaved("member", null),
+  const [member, updateMember] = useSaved("member_v2", null),
     [cart, setCart] = useSaved("basket", {}),
     [favorites, saveFav] = useSaved("favorites", []);
+  useEffect(() => {
+    try {
+      localStorage.removeItem("member");
+    } catch {}
+  }, []);
   const [modal, show] = useState(""),
     [product, select] = useState(null),
     [invoice, setInvoice] = useState(null);
@@ -313,16 +318,16 @@ function Store({
     };
   }, []);
   async function sync() {
-    if (member) {
+    if (member?.phone) {
       try {
-        const m = await lookup(member.card_number);
-        if (m.status !== "approved") updateMember(null);
+        const m = await lookup(member.phone);
+        if (!m.found || m.status !== "approved") updateMember(null);
       } catch {}
     }
   }
   useEffect(() => {
     sync();
-  }, [member?.card_number]);
+  }, [member?.phone]);
   useLive(member ? db : null, "", sync, 45000);
   useEffect(() => {
     if (loading || error) return;

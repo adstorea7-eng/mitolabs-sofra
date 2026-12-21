@@ -130,14 +130,13 @@ export function resolveCheckoutPricing({
 export function memberRow(name, num, card) {
   const full_name = String(name ?? "").trim(),
     card_number = digits(card);
-  if (
-    full_name.length < 2 ||
-    full_name.length > 120 ||
-    card_number.length < 2 ||
-    card_number.length > 60
-  )
-    throw Error("تحقق من الاسم ورقم البطاقة");
-  return { full_name, phone: phone(num), card_number };
+  if (full_name.length < 2 || full_name.length > 120 || card_number.length > 60)
+    throw Error("تحقق من الاسم ورقم الهاتف");
+  return {
+    full_name,
+    phone: phone(num),
+    card_number: card_number || null,
+  };
 }
 export const money = (n) => Number(n).toFixed(2) + " د.ل";
 export const date = (s) =>
