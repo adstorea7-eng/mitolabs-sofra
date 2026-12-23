@@ -269,13 +269,19 @@ export function MemberFields() {
     <>
       <Field label="الاسم الكامل" name="full_name" minLength={2} />
       <Field label="رقم الهاتف" type="tel" name="phone" dir="ltr" />
-      <Field
-        label="رقم البطاقة (اختياري)"
-        name="card_number"
-        dir="auto"
-        required={false}
-        maxLength={60}
-      />
+      <label className="field">
+        <span>رقم عضوية شركة الروافد</span>
+        <input
+          name="card_number"
+          dir="auto"
+          autoComplete="off"
+          maxLength={60}
+          placeholder="أدخل الرقم المطبوع على بطاقة شركة الروافد فقط"
+        />
+        <small className="field-hint">
+          أدخل الرقم المطبوع على بطاقة شركة الروافد فقط (لا تكتب رقماً من عندك)
+        </small>
+      </label>
     </>
   );
 }

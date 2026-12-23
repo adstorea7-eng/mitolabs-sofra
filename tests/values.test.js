@@ -18,6 +18,11 @@ import {
   INVALID_CITY_MESSAGE,
   formatCityAddress,
 } from "../src/utils/cities.js";
+import {
+  buildHubMatcher,
+  computePickupStats,
+  OTHER_HUB_KEY,
+} from "../src/utils/pickupStats.js";
 test("Libyan phone formats and spreadsheet numbers", () => {
   for (const raw of [
     "+218 91 123 4567",
@@ -181,4 +186,89 @@ test("city pickup groups validate and format addresses accurately", () => {
   assert.throws(() => formatCityAddress("", "", rows), {
     message: INVALID_CITY_MESSAGE,
   });
+});
+test("pickup hub stats map sub-cities, normalize Arabic letters, group legacy orders, and sum reserved items", () => {
+  const points = [
+    { hub_name: "طرابلس", city_name: "طرابلس", sort_order: 10 },
+    { hub_name: "صبراتة", city_name: "صبراتة", sort_order: 20 },
+    { hub_name: "صبراتة", city_name: "الزاوية", sort_order: 21 },
+    { hub_name: "مصراتة", city_name: "مصراتة", sort_order: 30 },
+    { hub_name: "مصراتة", city_name: "سرت", sort_order: 31 },
+    { hub_name: "غريان - الجبل الغربي", city_name: "غريان - الجبل الغربي", sort_order: 40 },
+  ];
+  const matcher = buildHubMatcher(points);
+  assert.equal(matcher.resolve("سرت — نقطة استلام: مصراتة"), "مصراتة");
+  assert.equal(matcher.resolve("سرت"), "مصراتة");
+  assert.equal(matcher.resolve("مصراته... زاويه المحجوب"), "مصراتة");
+  assert.equal(matcher.resolve("الزاويه"), "صبراتة");
+  assert.equal(matcher.resolve("غريان"), "غريان - الجبل الغربي");
+  assert.equal(matcher.resolve("قدح جنب خزان قدح"), OTHER_HUB_KEY);
+
+  const now = new Date("2026-12-23T12:00:00Z");
+  const orders = [
+    {
+      status: "preparing",
+      total_amount: 100,
+      customer_address: "سرت — نقطة استلام: مصراتة",
+      created_at: "2026-12-23T10:00:00Z",
+      items: [
+        { product_name: "دقيق سفرة", quantity: 5 },
+        { product_name: "مكرونة", quantity: 3 },
+      ],
+    },
+    {
+      status: "pending",
+      total_amount: 50,
+      customer_address: "مصراته",
+      created_at: "2026-12-10T10:00:00Z",
+      items: [{ product_name: "دقيق سفرة", quantity: 7 }],
+    },
+    {
+      status: "completed",
+      total_amount: 80,
+      customer_address: "سرت",
+      created_at: "2026-12-05T10:00:00Z",
+      items: [{ product_name: "دقيق سفرة", quantity: 2 }],
+    },
+    {
+      status: "cancelled",
+      total_amount: 40,
+      customer_address: "مصراتة",
+      created_at: "2026-12-23T09:00:00Z",
+      items: [{ product_name: "دقيق سفرة", quantity: 9 }],
+    },
+    {
+      status: "delivering",
+      total_amount: 60,
+      customer_address: "قدح جنب خزان قدح",
+      created_at: "2026-11-15T10:00:00Z",
+      items: [{ product_name: "مكرونة", quantity: 4 }],
+    },
+  ];
+
+  const allStats = computePickupStats(orders, points, "all", now);
+  const misrata = allStats.hubs.find((h) => h.key === "مصراتة");
+  assert.equal(misrata.reservedCount, 2);
+  assert.equal(misrata.reservedTotal, 150);
+  assert.equal(misrata.completedCount, 1);
+  assert.equal(misrata.completedTotal, 80);
+  assert.equal(misrata.cancelledCount, 1);
+  assert.equal(misrata.activeCount, 3);
+  assert.equal(misrata.reservedPieces, 15);
+  assert.deepEqual(misrata.reservedItems, [
+    { name: "دقيق سفرة", quantity: 12 },
+    { name: "مكرونة", quantity: 3 },
+  ]);
+  assert.equal(allStats.other.reservedCount, 1);
+  assert.equal(allStats.other.reservedTotal, 60);
+
+  const monthStats = computePickupStats(orders, points, "month", now);
+  assert.equal(monthStats.other, null);
+  assert.equal(monthStats.totals.activeCount, 3);
+
+  const todayStats = computePickupStats(orders, points, "today", now);
+  const misrataToday = todayStats.hubs.find((h) => h.key === "مصراتة");
+  assert.equal(misrataToday.reservedCount, 1);
+  assert.equal(misrataToday.cancelledCount, 1);
+  assert.equal(misrataToday.completedCount, 0);
 });

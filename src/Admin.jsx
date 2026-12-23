@@ -47,6 +47,14 @@ import { Back, Brand, Busy, Field, Invoice, Modal, Notice, Status } from "./ui";
 import { MemberFields } from "./Checkout";
 import ExternalSales from "./ExternalSales";
 import PickupPoints from "./PickupPoints";
+import PickupStats from "./PickupStats";
+import {
+  buildHubMatcher,
+  filterOrdersByPeriod,
+  OTHER_HUB_KEY,
+  OTHER_HUB_LABEL,
+  RESERVED_STATUSES,
+} from "./utils/pickupStats";
 const tabs = [
   ["نظرة عامة", ChartColumn],
   ["الطلبات", ReceiptText],
@@ -119,7 +127,8 @@ export default function Admin({ settings, refresh }) {
 function Dashboard({ settings, refresh }) {
   const [page, go] = useState(0),
     [revision, tick] = useState(0),
-    [onlyLowStock, setOnlyLowStock] = useState(false);
+    [onlyLowStock, setOnlyLowStock] = useState(false),
+    [orderHubFilter, setOrderHubFilter] = useState(null);
   const stats = useRequest(() => check(sb.rpc("store_stats")), [], {});
   const breakdown = useRequest(
     () => check(sb.rpc("admin_product_stock_breakdown")),
@@ -138,11 +147,24 @@ function Dashboard({ settings, refresh }) {
     [],
     [],
   );
+  const hubPoints = useRequest(
+    () =>
+      check(
+        sb
+          .from("pickup_points")
+          .select("id,hub_name,city_name,is_active,sort_order")
+          .order("sort_order", { ascending: true })
+          .order("created_at", { ascending: true }),
+      ),
+    [revision],
+    [],
+  );
   function reload() {
     tick((v) => v + 1);
     stats.refresh();
     breakdown.refresh();
     catalog.refresh();
+    hubPoints.refresh();
     refresh();
   }
   useLive(sb, "orders,members,products,store_settings,pickup_points", reload, 45000);
@@ -290,6 +312,17 @@ function Dashboard({ settings, refresh }) {
                 ))}
               </div>
             </div>
+            <PickupStats
+              revision={revision}
+              onViewOrders={(hubKey, reservedOnly, period) => {
+                setOrderHubFilter({
+                  hubKey,
+                  reservedOnly: !!reservedOnly,
+                  period: period || "all",
+                });
+                go(1);
+              }}
+            />
             {low.length > 0 && (
               <div className="panel stack">
                 <h2>أصناف تحتاج للتوريد</h2>
@@ -314,11 +347,14 @@ function Dashboard({ settings, refresh }) {
         )}
         {page <= 1 && (
           <AdminOrders
-            key={page}
+            key={page + "-" + (orderHubFilter?.hubKey || "") + "-" + (orderHubFilter?.reservedOnly ? "r" : "a") + "-" + (orderHubFilter?.period || "")}
             overview={!page}
             settings={settings}
             revision={revision}
             reload={reload}
+            pickupPoints={hubPoints.value || []}
+            initialHubFilter={page === 1 ? orderHubFilter : null}
+            onClearHubFilter={() => setOrderHubFilter(null)}
           />
         )}
         {page === 2 && <Members revision={revision} reload={reload} />}
@@ -365,8 +401,22 @@ function Pager({ page, total, setPage, size }) {
     </div>
   ) : null;
 }
-function AdminOrders({ overview, settings, revision, reload }) {
-  const [filter, setFilter] = useState(""),
+function AdminOrders({
+  overview,
+  settings,
+  revision,
+  reload,
+  pickupPoints = [],
+  initialHubFilter = null,
+  onClearHubFilter,
+}) {
+  const [filter, setFilter] = useState(
+      initialHubFilter?.reservedOnly ? "__reserved__" : "",
+    ),
+    [hubFilter, setHubFilter] = useState(initialHubFilter?.hubKey || ""),
+    [periodFilter, setPeriodFilter] = useState(
+      initialHubFilter?.period || "all",
+    ),
     [term, setTerm] = useState(""),
     [query, setQuery] = useState(""),
     [page, setPage] = useState(0),
@@ -374,6 +424,7 @@ function AdminOrders({ overview, settings, revision, reload }) {
     [ok, setOk] = useState("");
   const { busy, run, error } = useAction(),
     size = overview ? 5 : 20;
+  const matcher = buildHubMatcher(pickupPoints);
   useEffect(() => {
     const id = setTimeout(() => {
       setPage(0);
@@ -383,12 +434,62 @@ function AdminOrders({ overview, settings, revision, reload }) {
   }, [term]);
   const orders = useRequest(
     async () => {
+      const useClientHubFilter =
+        !overview && (!!hubFilter || filter === "__reserved__" || periodFilter !== "all");
+      if (useClientHubFilter) {
+        const all = [];
+        const step = 500;
+        let from = 0;
+        while (true) {
+          const { data, error } = await sb
+            .from("orders")
+            .select("*,items:order_items(*)")
+            .order("created_at", { ascending: false })
+            .range(from, from + step - 1);
+          if (error) throw error;
+          const rows = data || [];
+          all.push(...rows);
+          if (rows.length < step) break;
+          from += step;
+        }
+        const m = buildHubMatcher(pickupPoints);
+        const byPeriod = filterOrdersByPeriod(all, periodFilter);
+        const qNorm = normalize(query);
+        const filtered = byPeriod.filter((o) => {
+          if (hubFilter && m.resolve(o.customer_address) !== hubFilter)
+            return false;
+          if (filter === "__reserved__") {
+            if (!RESERVED_STATUSES.has(o.status)) return false;
+          } else if (filter && o.status !== filter) {
+            return false;
+          }
+          if (qNorm) {
+            const hay = normalize(
+              [
+                o.customer_name,
+                o.customer_phone,
+                o.card_number,
+                o.customer_address,
+                o.order_number,
+              ]
+                .filter(Boolean)
+                .join(" "),
+            );
+            if (!hay.includes(qNorm)) return false;
+          }
+          return true;
+        });
+        return {
+          data: filtered.slice(page * size, (page + 1) * size),
+          count: filtered.length,
+        };
+      }
       let q = sb
         .from("orders")
         .select("*,items:order_items(*)", { count: "exact" })
         .order("created_at", { ascending: false })
         .range(page * size, (page + 1) * size - 1);
-      if (filter) q = q.eq("status", filter);
+      if (filter && filter !== "__reserved__") q = q.eq("status", filter);
       if (query) {
         const ors = [
           "customer_name.ilike.%" + query + "%",
@@ -403,7 +504,7 @@ function AdminOrders({ overview, settings, revision, reload }) {
       if (error) throw error;
       return { data, count };
     },
-    [revision, page, filter, query],
+    [revision, page, filter, query, hubFilter, periodFilter, pickupPoints.length],
     { data: [], count: 0 },
   );
   const deleteOrder = (o) =>
@@ -481,6 +582,23 @@ function AdminOrders({ overview, settings, revision, reload }) {
             />
             <select
               className="fit"
+              value={hubFilter}
+              onChange={(e) => {
+                setHubFilter(e.target.value);
+                setPage(0);
+              }}
+              aria-label="فلترة حسب نقطة الاستلام"
+            >
+              <option value="">كل نقاط الاستلام</option>
+              {matcher.hubs.map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+              <option value={OTHER_HUB_KEY}>{OTHER_HUB_LABEL}</option>
+            </select>
+            <select
+              className="fit"
               value={filter}
               onChange={(e) => {
                 setFilter(e.target.value);
@@ -488,6 +606,7 @@ function AdminOrders({ overview, settings, revision, reload }) {
               }}
             >
               <option value="">كل الحالات</option>
+              <option value="__reserved__">المحجوزة / الجارية فقط</option>
               {statuses.map((k) => (
                 <option key={k} value={k}>
                   {labels[k]}
@@ -497,6 +616,36 @@ function AdminOrders({ overview, settings, revision, reload }) {
           </div>
         )}
       </div>
+      {!overview && (hubFilter || filter === "__reserved__" || periodFilter !== "all") && (
+        <div className="alert good bar flex-wrap">
+          <span>
+            تصفية نشطة:{" "}
+            {hubFilter && (
+              <b>
+                نقطة استلام{" "}
+                {hubFilter === OTHER_HUB_KEY ? OTHER_HUB_LABEL : hubFilter}
+              </b>
+            )}
+            {filter === "__reserved__" && <b> • المحجوزة فقط</b>}
+            {periodFilter !== "all" && (
+              <b> • {periodFilter === "today" ? "اليوم" : "هذا الشهر"}</b>
+            )}
+          </span>
+          <button
+            type="button"
+            className="outline"
+            onClick={() => {
+              setHubFilter("");
+              setFilter("");
+              setPeriodFilter("all");
+              setPage(0);
+              onClearHubFilter?.();
+            }}
+          >
+            إظهار كل الطلبات
+          </button>
+        </div>
+      )}
       <Notice error={error || orders.error} ok={ok} />
       {orders.loading ? (
         <Busy />
