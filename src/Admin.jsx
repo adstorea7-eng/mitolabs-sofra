@@ -830,7 +830,7 @@ function Members({ revision, reload }) {
         .order("id")
         .range(page * size, (page + 1) * size - 1);
       if (tab === "pending") q = q.eq("status", "pending");
-      if (tab === "rejected") q = q.eq("status", "rejected");
+      if (tab === "rejected") q = q.in("status", ["rejected", "suspended"]);
       if (query)
         q = q.or(
           "full_name.ilike.%" +
@@ -879,23 +879,27 @@ function Members({ revision, reload }) {
       );
       reload();
     });
-  const deleteRejected = (m) =>
+  const deleteMember = (m, isSuspendStop = false) =>
     run(async () => {
-      if (
-        !confirm(
-          "هل أنت متأكد من حذف هذه العضوية المرفوضة نهائياً؟ لا يمكن التراجع عن هذا الإجراء",
-        )
-      )
-        return;
+      const msg = isSuspendStop
+        ? "هل أنت متأكد من إيقاف وحذف عضوية «" +
+          m.full_name +
+          "» (" +
+          m.phone +
+          ") نهائياً من النظام؟ سيتمكن صاحب الرقم من إرسال طلب توثيق جديد فوراً."
+        : "هل أنت متأكد من حذف هذه العضوية " +
+          (m.status === "suspended" ? "الموقوفة" : "المرفوضة") +
+          " نهائياً من النظام؟ سيتمكن صاحب الرقم من إرسال طلب توثيق جديد فوراً.";
+      if (!confirm(msg)) return;
       const res = await check(
-        sb.rpc("admin_delete_rejected_member", { p_member_id: m.id }),
+        sb.rpc("admin_delete_member", { p_member_id: m.id }),
       );
       if (!res?.ok || !(res?.deleted_count > 0))
-        throw Error("تعذّر حذف العضوية المرفوضة — حاول مرة أخرى");
+        throw Error("تعذّر حذف العضوية — حاول مرة أخرى");
       success(
-        res.pin_deleted
-          ? "تم حذف العضوية المرفوضة والرمز السري غير المرتبط بطلبات نهائياً"
-          : "تم حذف العضوية المرفوضة نهائياً",
+        isSuspendStop
+          ? "تم إيقاف وحذف العضوية نهائياً — يمكن لصاحب الرقم التقديم من جديد الآن"
+          : "تم حذف العضوية نهائياً — يمكن لصاحب الرقم التقديم من جديد الآن",
       );
       members.refresh();
       reload();
@@ -961,7 +965,7 @@ function Members({ revision, reload }) {
       <div className="tabs">
         {[
           ["pending", "طلبات التوثيق المعلقة"],
-          ["rejected", "المرفوضة"],
+          ["rejected", "المرفوضة / الموقوفة"],
           ["all", "جميع الأعضاء"],
         ].map(([k, t]) => (
           <button
@@ -1031,20 +1035,22 @@ function Members({ revision, reload }) {
                 ) : (
                   m.status === "approved" && (
                     <button
+                      type="button"
                       className="danger"
                       disabled={busy}
-                      onClick={change(m.id, "suspended")}
+                      onClick={deleteMember(m, true)}
                     >
-                      إيقاف العضوية
+                      <Trash2 />
+                      إيقاف وحذف العضوية
                     </button>
                   )
                 )}
-                {m.status === "rejected" && (
+                {(m.status === "rejected" || m.status === "suspended") && (
                   <button
                     type="button"
                     className="danger"
                     disabled={busy}
-                    onClick={deleteRejected(m)}
+                    onClick={deleteMember(m, false)}
                   >
                     <Trash2 />
                     حذف نهائي

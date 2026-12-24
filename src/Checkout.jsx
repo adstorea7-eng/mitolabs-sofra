@@ -55,8 +55,6 @@ export function Membership({ member, onChange, close }) {
         throw Error("هذا الرقم موثّق بالفعل — يمكنك الدخول مباشرة");
       if (existing?.found && existing.status === "pending")
         throw Error("لديك طلب توثيق قيد المراجعة حالياً");
-      if (existing?.found && existing.status === "suspended")
-        throw Error("هذا الرقم موقوف حالياً — تواصل مع إدارة المتجر");
       const url = await upload(f.file, true);
       await rpc("submit_membership_request", {
         p_full_name: row.full_name,
