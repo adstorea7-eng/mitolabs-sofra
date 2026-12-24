@@ -26,6 +26,9 @@ export const defaults = {
   pause_member_message:
     "نعتذر، لقد تأخرت عن موعد التسجيل والطلب لهذا الشهر، وقد نفدت الكمية المتاحة وتم إغلاق الطلبات حالياً. يُرجى الانتظار حتى فتح باب الطلب لاستهلاك الشهر القادم.",
   pause_duration_text: "",
+  pause_member_registration: false,
+  pause_registration_message:
+    "نعتذر، تم إيقاف استقبال طلبات تسجيل العضويات الجديدة حالياً. يُرجى المحاولة لاحقاً.",
 };
 export function Brand({ settings: s = defaults }) {
   return (

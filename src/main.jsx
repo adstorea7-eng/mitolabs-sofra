@@ -215,7 +215,7 @@ function Hero({ items, open, join, member }) {
         </p>
         <button className="primary join" onClick={join}>
           {member ? <Check /> : <IdCard />}
-          {member ? "تم تفعيل أسعار الأعضاء" : "بطاقة الخصم / دخول الأعضاء"}
+          {member ? "تم تفعيل أسعار الأعضاء" : "تسجيل / دخول العضوية"}
         </button>
       </div>
       {count > 1 && (
@@ -358,6 +358,11 @@ function Store({
   }
   const close = () => show("");
   const count = Object.values(cart).reduce((a, b) => a + b, 0);
+  const cartSum = items.reduce(
+    (acc, p) => acc + (cart[p.id] > 0 ? cart[p.id] * price(p, !!member) : 0),
+    0,
+  );
+  const isNative = Capacitor.isNativePlatform();
   const isMemberContext = membersOnly || !!member;
   const pausedForViewer = isMemberContext
     ? !!settings.pause_member_orders
@@ -452,18 +457,20 @@ function Store({
               onClick={() => show("member")}
             >
               <IdCard />
-              {member ? "العضوية مفعّلة" : "لديك بطاقة عضوية؟"}
+              {member ? "العضوية مفعّلة" : "تسجيل / دخول العضوية"}
             </button>
             {orderLink}
-            <button
-              type="button"
-              className="nav-link"
-              onClick={checkUpdatesManual}
-              title="التحقق من التحديثات"
-            >
-              <RefreshCw />
-              التحديثات
-            </button>
+            {isNative && (
+              <button
+                type="button"
+                className="nav-link"
+                onClick={checkUpdatesManual}
+                title="التحقق من التحديثات"
+              >
+                <RefreshCw />
+                التحديثات
+              </button>
+            )}
             <button
               title="المفضلة"
               aria-label="المفضلة"
@@ -478,10 +485,26 @@ function Store({
       </header>
       <main className="wrap home">
         {pausedForViewer && (
-          <div role="alert" className="alert pause-banner stack gap-1 mb-4">
+          <div role="alert" className="alert pause-banner stack gap-2 mb-4">
             <strong>{pauseMessage}</strong>
             {pauseDuration && (
               <small>مدة الإيقاف / موعد العودة: {pauseDuration}</small>
+            )}
+            {!settings.pause_member_registration && !member && (
+              <div className="bar flex-wrap">
+                <small>
+                  تسجيل العضويات الجديدة ما زال مفتوحاً — يمكنك تسجيل بطاقتك
+                  الآن:
+                </small>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => show("member")}
+                >
+                  <IdCard />
+                  تسجيل عضوية جديدة
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -605,24 +628,41 @@ function Store({
           </div>
         )}
       </main>
+      {count > 0 && !modal && (
+        <div className="floating-cart-wrap">
+          <button
+            type="button"
+            className="primary floating-cart-bar"
+            onClick={() => show("cart")}
+          >
+            <span className="flex items-center gap-2">
+              <ShoppingBasket size={20} />
+              <strong>عرض السلة وإتمام الطلب ({count})</strong>
+            </span>
+            <b>{money(cartSum)}</b>
+          </button>
+        </div>
+      )}
       <nav className="mobile-nav">
         <a href="/" className="nav-link">
           <Shop />
           المتجر
         </a>
-        {orderLink}
         <button className="nav-link" onClick={() => show("member")}>
           <IdCard />
-          العضوية
+          {member ? "عضويتي ✓" : "العضوية"}
         </button>
-        <button
-          type="button"
-          className="nav-link"
-          onClick={checkUpdatesManual}
-        >
-          <RefreshCw />
-          التحديثات
-        </button>
+        {orderLink}
+        {isNative && (
+          <button
+            type="button"
+            className="nav-link"
+            onClick={checkUpdatesManual}
+          >
+            <RefreshCw />
+            التحديثات
+          </button>
+        )}
         {cartButton}
       </nav>
       <footer className="wrap bar">
@@ -630,14 +670,16 @@ function Store({
           © {new Date().getFullYear()} {settings.company_name}
         </span>
         <div className="actions">
-          <button
-            type="button"
-            className="subtle"
-            onClick={checkUpdatesManual}
-          >
-            <RefreshCw size={16} />
-            التحقق من التحديثات (v{APP_VERSION})
-          </button>
+          {isNative && (
+            <button
+              type="button"
+              className="subtle"
+              onClick={checkUpdatesManual}
+            >
+              <RefreshCw size={16} />
+              التحقق من التحديثات (v{APP_VERSION})
+            </button>
+          )}
           <a
             className="subtle"
             href={"https://wa.me/" + settings.whatsapp_number.replace(/\D/g, "")}
@@ -645,7 +687,7 @@ function Store({
             rel="noopener noreferrer"
           >
             <MessageCircle />
-            تواصل معنا
+            تحتاج مساعدة؟ واتساب
           </a>
         </div>
       </footer>
@@ -655,7 +697,12 @@ function Store({
         onRetry={checkUpdatesManual}
       />
       {modal === "member" && (
-        <Membership member={member} onChange={updateMember} close={close} />
+        <Membership
+          member={member}
+          settings={settings}
+          onChange={updateMember}
+          close={close}
+        />
       )}
       {modal === "cart" && (
         <Basket

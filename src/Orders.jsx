@@ -1,27 +1,28 @@
 import React, { useState } from "react";
-import { ReceiptText, Search, Lock } from "lucide-react";
+import { ReceiptText, Search } from "lucide-react";
 import { Back, Brand, Notice, Status, Invoice, Busy } from "./ui";
 import { Basket } from "./Checkout";
 import { db, rpc, useLive, useRequest, useAction } from "./api";
-import { date, money, phone, digits, readLocal } from "./utils/values";
+import { date, money, phone, readLocal } from "./utils/values";
 
 export default function Orders({ settings, products, refresh }) {
-  const [auth, setAuth] = useState({ phone: "", pin: "" }),
+  const initialPhone =
+    readLocal("member_v2", {})?.phone ||
+    readLocal("customer_profile_v1", {})?.phone ||
+    "";
+  const [phoneNum, setPhoneNum] = useState(""),
     [invoice, setInvoice] = useState(null),
     [edit, setEdit] = useState(""),
     [cart, setCart] = useState({});
   const { busy, run, error } = useAction();
 
   const requests = useRequest(
-    () =>
-      auth.phone && auth.pin
-        ? rpc("get_customer_orders", { p_phone: auth.phone, p_pin: auth.pin })
-        : [],
-    [auth.phone, auth.pin],
+    () => (phoneNum ? rpc("get_customer_orders", { p_phone: phoneNum }) : []),
+    [phoneNum],
     [],
   );
   // Lightweight polling on public order tracking (no Realtime WebSocket)
-  useLive(auth.phone && auth.pin ? db : null, "", requests.refresh, 25000);
+  useLive(phoneNum ? db : null, "", requests.refresh, 25000);
 
   const target = requests.value.find(
     (o) => o.id === edit && o.status === "pending",
@@ -42,9 +43,8 @@ export default function Orders({ settings, products, refresh }) {
         return;
       await rpc("cancel_order_restore_stock", {
         p_order_id: o.id,
-        p_customer_phone: auth.phone,
+        p_customer_phone: phoneNum,
         p_by_customer: true,
-        p_pin: auth.pin,
       });
       requests.refresh();
       refresh();
@@ -73,54 +73,35 @@ export default function Orders({ settings, products, refresh }) {
           onSubmit={run((e) => {
             const f = Object.fromEntries(new FormData(e.currentTarget));
             const n = phone(f.phone);
-            const pin = digits(f.pin);
-            if (!/^[0-9]{4,6}$/.test(pin))
-              throw Error("أدخل الرمز السري المكون من 4 إلى 6 أرقام");
-            if (n === auth.phone && pin === auth.pin) requests.refresh();
+            if (n === phoneNum) requests.refresh();
             else {
               setEdit("");
-              setAuth({ phone: n, pin });
+              setPhoneNum(n);
             }
           })}
         >
-          <p className="flex items-center gap-2">
-            <Lock size={16} />
-            لحماية خصوصيتك، أدخل رقم الهاتف مع الرمز السري لعرض طلباتك.
+          <p className="easy-lead">
+            أدخل رقم هاتفك فقط لعرض طلباتك ومتابعة حالتها.
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="field">
-              <span>رقم الهاتف</span>
-              <input
-                type="tel"
-                name="phone"
-                required
-                dir="ltr"
-                placeholder="09xxxxxxxx"
-                defaultValue={readLocal("member_v2", {})?.phone || ""}
-              />
-            </label>
-            <label className="field">
-              <span>الرمز السري (4-6 أرقام)</span>
-              <input
-                type="password"
-                name="pin"
-                required
-                inputMode="numeric"
-                dir="ltr"
-                minLength={4}
-                maxLength={6}
-                placeholder="••••"
-              />
-            </label>
-          </div>
-          <button className="primary">
+          <label className="field">
+            <span>رقم الهاتف</span>
+            <input
+              type="tel"
+              inputMode="tel"
+              name="phone"
+              required
+              dir="ltr"
+              placeholder="09xxxxxxxx"
+              defaultValue={initialPhone}
+            />
+          </label>
+          <button className="primary big-cta">
             <Search />
             عرض طلباتي
           </button>
         </form>
         <Notice error={error || requests.error} />
-        {auth.phone &&
-          auth.pin &&
+        {phoneNum &&
           (requests.loading ? (
             <Busy />
           ) : !requests.error && requests.value.length === 0 ? (
@@ -130,7 +111,7 @@ export default function Orders({ settings, products, refresh }) {
             </div>
           ) : (
             requests.value
-              .filter((o) => o.customer_phone === auth.phone)
+              .filter((o) => o.customer_phone === phoneNum)
               .map((o) => (
                 <article className="panel stack" key={o.id}>
                   <div className="bar">
@@ -184,7 +165,6 @@ export default function Orders({ settings, products, refresh }) {
             products={editingProducts}
             cart={cart}
             editing={target}
-            editingPin={auth.pin}
             change={(id, q) => setCart({ ...cart, [id]: q })}
             onOrder={() => {
               setEdit("");

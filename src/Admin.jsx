@@ -68,6 +68,8 @@ const PRESET_MONTHLY_CLOSED =
   "نعتذر، لقد تأخرت عن موعد التسجيل والطلب لهذا الشهر، وقد نفدت الكمية المتاحة وتم إغلاق الطلبات حالياً. يُرجى الانتظار حتى فتح باب الطلب لاستهلاك الشهر القادم.";
 const PRESET_TEMP_CLOSED =
   "المتجر مغلق مؤقتاً حالياً، سنعود لاستقبال طلباتكم قريباً.";
+const DEFAULT_REG_PAUSE_MSG =
+  "نعتذر، تم إيقاف استقبال طلبات تسجيل العضويات الجديدة حالياً. يُرجى المحاولة لاحقاً.";
 function Login({ settings }) {
   const { run, busy, error } = useAction();
   return (
@@ -202,7 +204,9 @@ function Dashboard({ settings, refresh }) {
     ],
   ];
   const anyPaused =
-    !!settings.pause_regular_orders || !!settings.pause_member_orders;
+    !!settings.pause_regular_orders ||
+    !!settings.pause_member_orders ||
+    !!settings.pause_member_registration;
   return (
     <div className="admin">
       <header>
@@ -246,12 +250,21 @@ function Dashboard({ settings, refresh }) {
             <div className="flex items-center gap-2">
               <PauseCircle size={20} />
               <strong>
-                حالة استقبال الطلبات:{" "}
-                {settings.pause_regular_orders && settings.pause_member_orders
-                  ? "المتجر متوقف بالكامل (العادي + الأعضاء)"
-                  : settings.pause_regular_orders
-                    ? "طلبات الزبائن العاديين موقوفة"
-                    : "طلبات الأعضاء موقوفة"}
+                حالة الإيقاف:{" "}
+                {[
+                  settings.pause_regular_orders && settings.pause_member_orders
+                    ? "الطلبات موقوفة بالكامل"
+                    : settings.pause_regular_orders
+                      ? "طلبات الزبائن العاديين موقوفة"
+                      : settings.pause_member_orders
+                        ? "طلبات الأعضاء موقوفة"
+                        : "",
+                  settings.pause_member_registration
+                    ? "تسجيل العضويات الجديدة موقوف"
+                    : "تسجيل العضويات مفتوح",
+                ]
+                  .filter(Boolean)
+                  .join(" • ")}
               </strong>
             </div>
             <button type="button" className="outline" onClick={() => go(6)}>
@@ -314,6 +327,8 @@ function Dashboard({ settings, refresh }) {
             </div>
             <PickupStats
               revision={revision}
+              reload={reload}
+              onManageCities={() => go(5)}
               onViewOrders={(hubKey, reservedOnly, period) => {
                 setOrderHubFilter({
                   hubKey,
@@ -547,25 +562,6 @@ function AdminOrders({
       reload();
     });
   }
-  const resetPin = (p) =>
-    run(async () => {
-      if (
-        !confirm(
-          "تصفير الرمز السري للرقم " +
-            p +
-            "؟ سيتمكن صاحبه من إنشاء رمز جديد عند طلبه القادم.",
-        )
-      )
-        return;
-      const res = await check(
-        sb.rpc("admin_reset_customer_pin", { p_phone: p }),
-      );
-      setOk(
-        res?.deleted
-          ? "تم تصفير الرمز السري للرقم " + p
-          : "لا يوجد رمز سري محفوظ لهذا الرقم حالياً",
-      );
-    });
   return (
     <section className="stack">
       <div className="bar flex-wrap">
@@ -680,15 +676,6 @@ function AdminOrders({
               <strong className="me-auto">{money(o.total_amount)}</strong>
               <button className="outline" onClick={() => setInvoice(o)}>
                 الفاتورة والطباعة
-              </button>
-              <button
-                type="button"
-                className="outline"
-                disabled={busy}
-                onClick={resetPin(o.customer_phone)}
-              >
-                <Lock />
-                تصفير الرمز السري
               </button>
               {(o.status === "cancelled" || o.status === "rejected") && (
                 <button
@@ -843,42 +830,11 @@ function Members({ revision, reload }) {
         );
       const { data, count, error } = await q;
       if (error) throw error;
-      let pinPhones = [];
-      const phoneList = [...new Set((data || []).map((m) => m.phone).filter(Boolean))];
-      if (phoneList.length) {
-        try {
-          pinPhones =
-            (await check(
-              sb.rpc("admin_phones_with_pins", { p_phones: phoneList }),
-            )) || [];
-        } catch {}
-      }
-      return { data, count, pinPhones };
+      return { data, count };
     },
     [page, query, tab, revision],
-    { data: [], count: 0, pinPhones: [] },
+    { data: [], count: 0 },
   );
-  const pinSet = new Set(members.value.pinPhones || []);
-  const resetPin = (p) =>
-    run(async () => {
-      if (
-        !confirm(
-          "تصفير الرمز السري للرقم " +
-            p +
-            "؟ سيتمكن صاحبه من إنشاء رمز جديد عند طلبه القادم.",
-        )
-      )
-        return;
-      const res = await check(
-        sb.rpc("admin_reset_customer_pin", { p_phone: p }),
-      );
-      success(
-        res?.deleted
-          ? "تم تصفير الرمز السري للرقم " + p
-          : "لا يوجد رمز سري محفوظ لهذا الرقم حالياً",
-      );
-      reload();
-    });
   const deleteMember = (m, isSuspendStop = false) =>
     run(async () => {
       const msg = isSuspendStop
@@ -1005,9 +961,6 @@ function Members({ revision, reload }) {
               <div className="actions">
                 <b dir="ltr">{m.phone}</b> •{" "}
                 {m.card_number ? `بطاقة ${m.card_number}` : "بدون بطاقة"}
-                {pinSet.has(m.phone) && (
-                  <span className="badge good">محمي برمز PIN</span>
-                )}
               </div>
               {m.status === "pending" && m.card_image_url && (
                 <CardImage path={m.card_image_url} />
@@ -1056,15 +1009,6 @@ function Members({ revision, reload }) {
                     حذف نهائي
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="outline"
-                  disabled={busy}
-                  onClick={resetPin(m.phone)}
-                >
-                  <Lock />
-                  تصفير الرمز السري
-                </button>
               </div>
             </div>
           ))}
@@ -1453,7 +1397,11 @@ function Preferences({ settings: s, reload }) {
     [pauseMemMsg, setPauseMemMsg] = useState(
       s.pause_member_message || PRESET_MONTHLY_CLOSED,
     ),
-    [pauseDur, setPauseDur] = useState(s.pause_duration_text || "");
+    [pauseDur, setPauseDur] = useState(s.pause_duration_text || ""),
+    [pauseSignup, setPauseSignup] = useState(!!s.pause_member_registration),
+    [pauseSignupMsg, setPauseSignupMsg] = useState(
+      s.pause_registration_message || DEFAULT_REG_PAUSE_MSG,
+    );
 
   useEffect(() => {
     setTgEnabled(s.telegram_enabled ?? true);
@@ -1463,6 +1411,8 @@ function Preferences({ settings: s, reload }) {
     setPauseRegMsg(s.pause_regular_message || PRESET_MONTHLY_CLOSED);
     setPauseMemMsg(s.pause_member_message || PRESET_MONTHLY_CLOSED);
     setPauseDur(s.pause_duration_text || "");
+    setPauseSignup(!!s.pause_member_registration);
+    setPauseSignupMsg(s.pause_registration_message || DEFAULT_REG_PAUSE_MSG);
   }, [
     s.telegram_enabled,
     s.telegram_chat_id,
@@ -1471,6 +1421,8 @@ function Preferences({ settings: s, reload }) {
     s.pause_regular_message,
     s.pause_member_message,
     s.pause_duration_text,
+    s.pause_member_registration,
+    s.pause_registration_message,
   ]);
 
   async function runTelegram(action) {
@@ -1525,6 +1477,9 @@ function Preferences({ settings: s, reload }) {
         data.pause_regular_message = pauseRegMsg.trim() || PRESET_MONTHLY_CLOSED;
         data.pause_member_message = pauseMemMsg.trim() || PRESET_MONTHLY_CLOSED;
         data.pause_duration_text = pauseDur.trim();
+        data.pause_member_registration = !!pauseSignup;
+        data.pause_registration_message =
+          pauseSignupMsg.trim() || DEFAULT_REG_PAUSE_MSG;
         await check(
           sb
             .from("store_settings")
@@ -1571,7 +1526,7 @@ function Preferences({ settings: s, reload }) {
         defaultValue={s.delivery_fee}
       />
       <section className="update-box stack">
-        <h3>التحكم في استقبال الطلبات / إيقاف المتجر</h3>
+        <h3>1. التحكم في استقبال الطلبات (يبقى تسجيل العضويات مفتوحاً)</h3>
         <div className="actions">
           <button
             type="button"
@@ -1579,7 +1534,7 @@ function Preferences({ settings: s, reload }) {
             onClick={() => setPauseReg(!pauseReg)}
           >
             {pauseReg ? <PauseCircle /> : <PlayCircle />}
-            الزبائن العاديون: {pauseReg ? "موقوف" : "مفتوح"}
+            طلبات العاديين: {pauseReg ? "موقوفة" : "مفتوحة"}
           </button>
           <button
             type="button"
@@ -1587,7 +1542,7 @@ function Preferences({ settings: s, reload }) {
             onClick={() => setPauseMem(!pauseMem)}
           >
             {pauseMem ? <PauseCircle /> : <PlayCircle />}
-            الأعضاء فقط: {pauseMem ? "موقوف" : "مفتوح"}
+            طلبات الأعضاء: {pauseMem ? "موقوفة" : "مفتوحة"}
           </button>
           <button
             type="button"
@@ -1600,8 +1555,8 @@ function Preferences({ settings: s, reload }) {
           >
             {pauseReg && pauseMem ? <PlayCircle /> : <PauseCircle />}
             {pauseReg && pauseMem
-              ? "تشغيل المتجر بالكامل"
-              : "إيقاف المتجر بالكامل"}
+              ? "فتح جميع الطلبات"
+              : "إيقاف جميع الطلبات (مع بقاء التسجيل مفتوحاً)"}
           </button>
         </div>
         <div className="preset-row">
@@ -1627,14 +1582,14 @@ function Preferences({ settings: s, reload }) {
             عطلة / إغلاق مؤقت
           </button>
         </div>
-        <Field label="رسالة الإيقاف للزبائن العاديين">
+        <Field label="رسالة إيقاف الطلبات للزبائن العاديين">
           <textarea
             value={pauseRegMsg}
             onChange={(e) => setPauseRegMsg(e.target.value)}
             maxLength={500}
           />
         </Field>
-        <Field label="رسالة الإيقاف للأعضاء">
+        <Field label="رسالة إيقاف الطلبات للأعضاء">
           <textarea
             value={pauseMemMsg}
             onChange={(e) => setPauseMemMsg(e.target.value)}
@@ -1650,7 +1605,30 @@ function Preferences({ settings: s, reload }) {
           value={pauseDur}
           onChange={(e) => setPauseDur(e.target.value)}
         />
-        <small>اضغط «حفظ الإعدادات» بالأسفل لتطبيق حالة الإيقاف والرسائل فوراً.</small>
+      </section>
+      <section className="update-box stack">
+        <h3>2. التحكم في تسجيل العضويات الجديدة (منفصل تماماً عن الطلبات)</h3>
+        <div className="actions">
+          <button
+            type="button"
+            className={pauseSignup ? "danger" : "primary"}
+            onClick={() => setPauseSignup(!pauseSignup)}
+          >
+            {pauseSignup ? <PauseCircle /> : <PlayCircle />}
+            تسجيل العضويات الجديدة: {pauseSignup ? "موقوف" : "مفتوح"}
+          </button>
+        </div>
+        <Field label="رسالة إيقاف تسجيل العضويات الجديدة">
+          <textarea
+            value={pauseSignupMsg}
+            onChange={(e) => setPauseSignupMsg(e.target.value)}
+            maxLength={500}
+          />
+        </Field>
+        <small>
+          إيقاف الطلبات أعلاه لا يوقف تسجيل العضويات أبداً إلا إذا أوقفت هذا
+          الزر يدوياً، ثم اضغط «حفظ الإعدادات» بالأسفل.
+        </small>
       </section>
       <section className="update-box stack">
         <h3>إشعارات التلجرام</h3>

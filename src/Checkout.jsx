@@ -4,27 +4,26 @@ import {
   IdCard,
   ShoppingBasket,
   ArrowLeft,
-  Lock,
   AlertTriangle,
+  Clock,
+  MessageCircle,
 } from "lucide-react";
 import {
   db,
   lookup,
   rpc,
-  check,
   useAction,
   upload,
   notifyTelegram,
 } from "./api";
-import { Modal, Notice, Field, Stepper, Totals } from "./ui";
+import { Modal, Notice, Field, Stepper, Totals, defaults } from "./ui";
 import {
   price,
   money,
   memberRow,
   phone,
   itemList,
-  digits,
-  labels,
+  readLocal,
 } from "./utils/values";
 import {
   groupPickupPoints,
@@ -32,88 +31,109 @@ import {
   formatCityAddress,
 } from "./utils/cities";
 
-export function Membership({ member, onChange, close }) {
-  const [join, setJoin] = useState(false),
-    [done, setDone] = useState(false),
-    [step, setStep] = useState("phone"),
-    [pinStatus, setPinStatus] = useState(null),
-    [loginPhone, setLoginPhone] = useState("");
+const PROFILE_KEY = "customer_profile_v1";
+
+function loadProfile() {
+  return readLocal(PROFILE_KEY, {}) || {};
+}
+
+function saveProfile(patch) {
+  try {
+    const prev = loadProfile();
+    localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...prev, ...patch }));
+  } catch {}
+}
+
+function whatsappHelpHref(settings) {
+  const num = String(
+    settings?.whatsapp_number || defaults.whatsapp_number,
+  ).replace(/\D/g, "");
+  return `https://wa.me/${num}?text=${encodeURIComponent("مرحباً، أحتاج مساعدة في التسجيل أو الطلب")}`;
+}
+
+export function Membership({ member, settings = defaults, onChange, close }) {
+  const saved = loadProfile();
+  const [step, setStep] = useState("phone"); // "phone" | "register" | "pending" | "paused" | "done"
+  const [enteredPhone, setEnteredPhone] = useState(saved.phone || "");
   const { run, error, busy, setError } = useAction();
 
-  function resetLogin() {
+  function resetToPhone() {
     setStep("phone");
-    setPinStatus(null);
     setError("");
   }
 
   const submit = run(async (e) => {
     const f = Object.fromEntries(new FormData(e.currentTarget));
-    if (join) {
-      const row = memberRow(f.full_name, f.phone, f.card_number);
-      const existing = await lookup(row.phone);
-      if (existing?.found && existing.status === "approved")
-        throw Error("هذا الرقم موثّق بالفعل — يمكنك الدخول مباشرة");
-      if (existing?.found && existing.status === "pending")
-        throw Error("لديك طلب توثيق قيد المراجعة حالياً");
-      const url = await upload(f.file, true);
-      await rpc("submit_membership_request", {
-        p_full_name: row.full_name,
-        p_phone: row.phone,
-        p_card_number: row.card_number,
-        p_card_image_url: url,
-      });
-      notifyTelegram({
-        action: "new_member",
-        card_number: row.card_number || "",
-        phone: row.phone,
-      });
-      setDone(true);
-      return;
-    }
 
     if (step === "phone") {
       const p = phone(f.phone);
-      const st = await rpc("check_phone_pin_status", { p_phone: p });
-      setLoginPhone(p);
-      setPinStatus(st);
-      setStep("pin");
+      setEnteredPhone(p);
+      saveProfile({ phone: p });
+
+      const existing = await lookup(p);
+      if (existing?.found && existing.status === "approved") {
+        onChange({
+          id: existing.id,
+          full_name: existing.full_name,
+          phone: p,
+          card_number: existing.card_number || null,
+          status: "approved",
+        });
+        saveProfile({
+          name: existing.full_name || saved.name || "",
+          phone: p,
+        });
+        close();
+        return;
+      }
+
+      if (existing?.found && existing.status === "pending") {
+        setStep("pending");
+        return;
+      }
+
+      if (settings?.pause_member_registration) {
+        setStep("paused");
+        return;
+      }
+
+      setStep("register");
       return;
     }
 
-    const pin = digits(f.pin);
-    if (!/^[0-9]{4,6}$/.test(pin))
-      throw Error("الرمز السري يجب أن يتكون من 4 إلى 6 أرقام فقط");
-    if (!pinStatus?.has_pin && pin !== digits(f.pin_confirm))
-      throw Error("الرمز السري وتأكيده غير متطابقين");
+    // Step: register (new / previously rejected or suspended member)
+    if (settings?.pause_member_registration) {
+      throw Error(
+        settings.pause_registration_message ||
+          defaults.pause_registration_message,
+      );
+    }
 
-    const m = await rpc("verify_member_with_pin", {
-      p_phone: loginPhone,
-      p_pin: pin,
+    const row = memberRow(f.full_name, enteredPhone || f.phone, f.card_number);
+    if (!row.card_number) {
+      throw Error("أدخل رقم عضوية شركة الروافد المطبوع على البطاقة");
+    }
+
+    const url = await upload(f.file, true);
+    await rpc("submit_membership_request", {
+      p_full_name: row.full_name,
+      p_phone: row.phone,
+      p_card_number: row.card_number,
+      p_card_image_url: url,
     });
-    if (!m.found)
-      throw Error(
-        "لم نجد عضوية معتمدة بهذا الرقم. يمكنك توثيق بطاقة جديدة من التبويب المجاور.",
-      );
-    if (m.status !== "approved")
-      throw Error(
-        "حالة العضوية: " +
-          (m.status === "pending"
-            ? "قيد المراجعة"
-            : labels[m.status] || m.status),
-      );
-    // Keep strictly the profile tied to loginPhone
-    onChange({
-      id: m.id,
-      full_name: m.full_name,
-      phone: loginPhone,
-      card_number: m.card_number || null,
-      status: "approved",
+    saveProfile({ name: row.full_name, phone: row.phone });
+    notifyTelegram({
+      action: "new_member",
+      card_number: row.card_number || "",
+      phone: row.phone,
     });
-    close();
+    setStep("done");
   });
 
+  const waHref = whatsappHelpHref(settings);
+
   return (
-    <Modal title="بطاقة الخصم / دخول الأعضاء" close={close}>
+    <Modal title="تسجيل / دخول العضوية" close={close}>
       {member ? (
         <div className="stack">
           <div className="member-card">
@@ -133,136 +153,143 @@ export function Membership({ member, onChange, close }) {
             تسجيل الخروج من العضوية
           </button>
         </div>
-      ) : done ? (
-        <div className="empty">
+      ) : step === "done" ? (
+        <div className="empty stack">
           <CheckCircle2 />
-          <h3>تم إرسال البطاقة للمراجعة</h3>بعد الاعتماد، ادخل برقم هاتفك
-          ورمزك السري.
+          <h3>تم إرسال تسجيلك للمراجعة بنجاح</h3>
+          <p>
+            بمجرد اعتماد البطاقة من الإدارة، أدخل رقم هاتفك هنا وستتفعل لك أسعار
+            الأعضاء مباشرة.
+          </p>
+          <button type="button" className="primary" onClick={close}>
+            حسناً، العودة للمتجر
+          </button>
+        </div>
+      ) : step === "pending" ? (
+        <div className="stack">
+          <div className="alert good stack gap-2">
+            <div className="flex items-center gap-2">
+              <Clock size={20} />
+              <strong>طلب عضويتك قيد المراجعة حالياً</strong>
+            </div>
+            <p>
+              الرقم <b dir="ltr">{enteredPhone}</b> مُسجّل لدينا وطلبك قيد
+              المراجعة من الإدارة. بمجرد الاعتماد أدخل رقم هاتفك هنا وستتفعل لك
+              أسعار الأعضاء تلقائياً.
+            </p>
+          </div>
+          <button type="button" className="primary" onClick={close}>
+            العودة للمتجر
+          </button>
+          <button
+            type="button"
+            className="subtle"
+            onClick={resetToPhone}
+          >
+            تجربة رقم هاتف آخر
+          </button>
+        </div>
+      ) : step === "paused" ? (
+        <div className="stack">
+          <div role="alert" className="alert pause-banner stack gap-1">
+            <strong>
+              {settings?.pause_registration_message ||
+                defaults.pause_registration_message}
+            </strong>
+          </div>
+          <button type="button" className="outline" onClick={resetToPhone}>
+            تجربة رقم هاتف آخر
+          </button>
         </div>
       ) : (
-        <>
-          <div className="tabs">
-            <button
-              disabled={busy}
-              className={!join ? "active" : ""}
-              onClick={() => {
-                setJoin(false);
-                resetLogin();
-              }}
-            >
-              دخول عضو موثّق
-            </button>
-            <button
-              disabled={busy}
-              className={join ? "active" : ""}
-              onClick={() => {
-                setJoin(true);
-                resetLogin();
-              }}
-            >
-              توثيق بطاقة جديدة
-            </button>
-          </div>
-          <form
-            key={String(join) + "-" + step}
-            onSubmit={submit}
-            className="stack"
+        <form key={step} onSubmit={submit} className="stack">
+          {step === "phone" ? (
+            <>
+              <p className="easy-lead">
+                أدخل رقم هاتفك فقط — إن كانت عضويتك مفعّلة ستدخل مباشرة، وإن كنت
+                جديداً ستكمل تسجيل بطاقتك في خطوة واحدة.
+              </p>
+              <Field
+                label="رقم الهاتف"
+                name="phone"
+                type="tel"
+                inputMode="tel"
+                dir="ltr"
+                placeholder="09xxxxxxxx"
+                defaultValue={enteredPhone}
+              />
+            </>
+          ) : (
+            <>
+              <div className="alert good bar flex-wrap">
+                <span>
+                  تسجيل عضوية جديدة للرقم{" "}
+                  <b dir="ltr">{enteredPhone}</b>
+                </span>
+                <button
+                  type="button"
+                  className="subtle"
+                  disabled={busy}
+                  onClick={resetToPhone}
+                >
+                  تغيير الرقم
+                </button>
+              </div>
+              <Field
+                label="الاسم الكامل"
+                name="full_name"
+                minLength={2}
+                defaultValue={saved.name || ""}
+                placeholder="اكتب اسمك الثلاثي"
+              />
+              <label className="field">
+                <span>رقم عضوية شركة الروافد</span>
+                <input
+                  name="card_number"
+                  dir="auto"
+                  required
+                  autoComplete="off"
+                  maxLength={60}
+                  placeholder="أدخل الرقم المطبوع على بطاقة شركة الروافد فقط"
+                />
+                <small className="field-hint">
+                  أدخل الرقم المطبوع على بطاقة شركة الروافد فقط (لا تكتب رقماً
+                  من عندك)
+                </small>
+              </label>
+              <Field
+                label="صورة إثبات بطاقة الحساسية"
+                name="file"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+              />
+            </>
+          )}
+          <Notice error={error} />
+          <button disabled={busy} className="primary big-cta">
+            <IdCard />
+            {busy
+              ? "جارٍ التحقق…"
+              : step === "phone"
+                ? "متابعة"
+                : "إرسال تسجيل العضوية"}
+          </button>
+          <a
+            className="wa-help-link"
+            href={waHref}
+            target="_blank"
+            rel="noopener noreferrer"
           >
-            {join ? (
-              <>
-                <p>ترسل البطاقة للمراجعة مرة واحدة فقط.</p>
-                <MemberFields />
-                <Field
-                  label="صورة البطاقة"
-                  name="file"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                />
-              </>
-            ) : step === "phone" ? (
-              <>
-                <p>
-                  أدخل رقم هاتفك للتحقق من الرمز السري وتفعيل أسعار الأعضاء.
-                </p>
-                <Field
-                  label="رقم الهاتف"
-                  name="phone"
-                  type="tel"
-                  dir="ltr"
-                  placeholder="09xxxxxxxx"
-                  defaultValue={loginPhone}
-                />
-              </>
-            ) : (
-              <>
-                <div className="alert good flex items-center gap-2">
-                  <Lock size={18} />
-                  <span>
-                    {pinStatus?.has_pin
-                      ? "أدخل رمزك السري للرقم "
-                      : "حماية حسابك (لأول مرة فقط) للرقم "}
-                    <b dir="ltr">{loginPhone}</b>
-                  </span>
-                </div>
-                <Field
-                  label={
-                    pinStatus?.has_pin
-                      ? "الرمز السري (4 إلى 6 أرقام)"
-                      : "أنشئ رمزاً سرياً جديداً (4 إلى 6 أرقام)"
-                  }
-                  name="pin"
-                  type="password"
-                  inputMode="numeric"
-                  dir="ltr"
-                  minLength={4}
-                  maxLength={6}
-                  placeholder="••••"
-                />
-                {!pinStatus?.has_pin && (
-                  <Field
-                    label="تأكيد الرمز السري"
-                    name="pin_confirm"
-                    type="password"
-                    inputMode="numeric"
-                    dir="ltr"
-                    minLength={4}
-                    maxLength={6}
-                    placeholder="••••"
-                  />
-                )}
-              </>
-            )}
-            <Notice error={error} />
-            <button disabled={busy} className="primary">
-              {join ? <IdCard /> : <Lock />}
-              {busy
-                ? "جارٍ التحقق…"
-                : join
-                  ? "إرسال للتوثيق"
-                  : step === "phone"
-                    ? "متابعة"
-                    : pinStatus?.has_pin
-                      ? "تفعيل أسعار الأعضاء"
-                      : "حفظ الرمز وتفعيل العضوية"}
-            </button>
-            {!join && step === "pin" && (
-              <button
-                type="button"
-                className="subtle"
-                disabled={busy}
-                onClick={resetLogin}
-              >
-                تغيير رقم الهاتف
-              </button>
-            )}
-          </form>
-        </>
+            <MessageCircle size={17} />
+            تحتاج مساعدة؟ تواصل معنا عبر واتساب
+          </a>
+        </form>
       )}
     </Modal>
   );
 }
 
-export function MemberFields() {
+export function MemberFields({ requireCard = false }) {
   return (
     <>
       <Field label="الاسم الكامل" name="full_name" minLength={2} />
@@ -272,6 +299,7 @@ export function MemberFields() {
         <input
           name="card_number"
           dir="auto"
+          required={requireCard}
           autoComplete="off"
           maxLength={60}
           placeholder="أدخل الرقم المطبوع على بطاقة شركة الروافد فقط"
@@ -293,19 +321,18 @@ export function Basket({
   change,
   onOrder,
   editing = null,
-  editingPin = "",
   membersOnly = false,
   onOpenMember = null,
 }) {
+  const saved = loadProfile();
   const [checkout, setCheckout] = useState(false),
     [extra, setExtra] = useState(""),
-    [phoneInput, setPhoneInput] = useState(member?.phone || ""),
+    [phoneInput, setPhoneInput] = useState(member?.phone || saved.phone || ""),
+    [cityInput, setCityInput] = useState(saved.city || ""),
     [memberValid, setMemberValid] = useState(true),
-    [pinPrompt, setPinPrompt] = useState(null),
-    [pendingForm, setPendingForm] = useState(null),
     [pickupRows, setPickupRows] = useState([]),
     [pickupLoading, setPickupLoading] = useState(false);
-  const { run, error, busy, setError } = useAction();
+  const { run, error, busy } = useAction();
 
   useEffect(() => {
     if (!checkout || editing) return;
@@ -317,7 +344,16 @@ export function Basket({
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true })
       .then(({ data, error }) => {
-        if (active && !error) setPickupRows(data || []);
+        if (active && !error) {
+          const rows = data || [];
+          setPickupRows(rows);
+          if (
+            cityInput &&
+            !rows.some((r) => String(r.city_name || "").trim() === cityInput)
+          ) {
+            setCityInput("");
+          }
+        }
       })
       .finally(() => {
         if (active) setPickupLoading(false);
@@ -367,7 +403,6 @@ export function Basket({
         p_order_id: editing.id,
         p_customer_phone: editing.customer_phone,
         p_items,
-        p_pin: editingPin,
       });
       onOrder();
       return;
@@ -381,132 +416,30 @@ export function Basket({
     );
     if (member?.phone && (await lookup(member.phone)).status !== "approved")
       throw Error("تغيّرت حالة العضوية. أعد فتح المتجر لتحديث الأسعار.");
-    const status = await rpc("check_phone_pin_status", {
-      p_phone: p_customer_phone,
-    });
-    setPendingForm({
-      customer_name: f.name.trim(),
-      customer_phone: p_customer_phone,
-      customer_address: formattedAddress,
-      notes: f.notes.trim(),
-      items: p_items,
-    });
-    setPinPrompt(status);
-  });
-
-  const confirmWithPin = run(async (e) => {
-    const f = Object.fromEntries(new FormData(e.currentTarget));
-    const pin = digits(f.pin);
-    if (!/^[0-9]{4,6}$/.test(pin))
-      throw Error("الرمز السري يجب أن يتكون من 4 إلى 6 أرقام فقط");
-    if (!pinPrompt?.has_pin && pin !== digits(f.pin_confirm))
-      throw Error("الرمز السري وتأكيده غير متطابقين");
 
     const order = await rpc("create_order_with_stock", {
-      p_customer_name: pendingForm.customer_name,
-      p_customer_phone: pendingForm.customer_phone,
-      p_customer_address: pendingForm.customer_address,
+      p_customer_name: f.name.trim(),
+      p_customer_phone,
+      p_customer_address: formattedAddress,
       p_card_number: null,
-      p_notes: pendingForm.notes,
-      p_items: pendingForm.items,
-      p_pin: pin,
+      p_notes: String(f.notes || "").trim(),
+      p_items,
+    });
+    saveProfile({
+      name: f.name.trim(),
+      phone: p_customer_phone,
+      city: f.city,
+      address_detail: String(f.address_detail || "").trim(),
     });
     notifyTelegram({ action: "new_order", order_id: order.order_id });
-    setPinPrompt(null);
-    setPendingForm(null);
     onOrder({
       ...order,
-      customer_address: order.customer_address || pendingForm.customer_address,
-      notes: pendingForm.notes,
+      customer_address: order.customer_address || formattedAddress,
+      notes: String(f.notes || "").trim(),
       id: order.order_id,
       status: "pending",
     });
   });
-
-  if (pinPrompt && pendingForm) {
-    const isFirst = !pinPrompt.has_pin;
-    return (
-      <Modal
-        title={
-          isFirst
-            ? "حماية حسابك (لأول مرة فقط)"
-            : "أدخل رمزك السري لتأكيد الطلب"
-        }
-        close={() => {
-          if (!busy) {
-            setPinPrompt(null);
-            setError("");
-          }
-        }}
-      >
-        <form onSubmit={confirmWithPin} className="stack">
-          <div className="alert good flex items-center gap-2">
-            <Lock size={18} />
-            <span>
-              {isFirst ? (
-                <>
-                  أنشئ رمزاً سرياً خاصاً برقم{" "}
-                  <b dir="ltr">{pendingForm.customer_phone}</b> لحماية طلباتك
-                  وعضويتك.
-                </>
-              ) : (
-                <>
-                  أدخل الرمز السري المحفوظ للرقم{" "}
-                  <b dir="ltr">{pendingForm.customer_phone}</b> لإتمام الطلب.
-                </>
-              )}
-            </span>
-          </div>
-          <Field
-            label={
-              isFirst
-                ? "الرمز السري الجديد (4 إلى 6 أرقام)"
-                : "الرمز السري (4 إلى 6 أرقام)"
-            }
-            name="pin"
-            type="password"
-            inputMode="numeric"
-            dir="ltr"
-            minLength={4}
-            maxLength={6}
-            placeholder="••••"
-          />
-          {isFirst && (
-            <Field
-              label="تأكيد الرمز السري"
-              name="pin_confirm"
-              type="password"
-              inputMode="numeric"
-              dir="ltr"
-              minLength={4}
-              maxLength={6}
-              placeholder="••••"
-            />
-          )}
-          <Notice error={error} />
-          <button className="primary" disabled={busy}>
-            <Lock />
-            {busy
-              ? "جارٍ التأكيد…"
-              : isFirst
-                ? "حفظ الرمز وتأكيد الطلب"
-                : "تأكيد الطلب"}
-          </button>
-          <button
-            type="button"
-            className="subtle"
-            disabled={busy}
-            onClick={() => {
-              setPinPrompt(null);
-              setError("");
-            }}
-          >
-            العودة لبيانات الطلب
-          </button>
-        </form>
-      </Modal>
-    );
-  }
 
   return (
     <Modal
@@ -584,7 +517,10 @@ export function Basket({
               </>
             )}
             {!checkout && !editing ? (
-              <button className="primary" onClick={() => setCheckout(true)}>
+              <button
+                className="primary big-cta"
+                onClick={() => setCheckout(true)}
+              >
                 إتمام الطلب <ArrowLeft />
               </button>
             ) : (
@@ -596,29 +532,31 @@ export function Basket({
                       name="name"
                       minLength={2}
                       autoComplete="name"
-                      defaultValue={member?.full_name}
+                      defaultValue={member?.full_name || saved.name || ""}
                     />
                     <Field
                       label="رقم الهاتف"
                       type="tel"
+                      inputMode="tel"
                       name="phone"
                       dir="ltr"
                       autoComplete="tel"
                       value={phoneInput}
                       onChange={(e) => setPhoneInput(e.target.value)}
                     />
-                    <Field label="المدينة / نقطة الاستلام">
+                    <Field label="اختر المدينة / نقطة الاستلام">
                       <select
                         name="city"
                         required
-                        defaultValue=""
+                        value={cityInput}
+                        onChange={(e) => setCityInput(e.target.value)}
                         disabled={pickupLoading}
                       >
                         <option value="" disabled>
                           {pickupLoading
                             ? "جارٍ تحميل المدن المتاحة…"
                             : pickupGroups.length
-                              ? "اختر المدينة / نقطة الاستلام…"
+                              ? "اختر مدينتك من القائمة…"
                               : "لا توجد مدن متاحة حالياً"}
                         </option>
                         {pickupGroups.map((g) => (
@@ -627,7 +565,7 @@ export function Basket({
                               <option key={c} value={c}>
                                 {c === g.hub
                                   ? `${c} (نقطة استلام رئيسية)`
-                                  : `${c} — نقطة استلام: ${g.hub}`}
+                                  : `${c} — استلام من ${g.hub}`}
                               </option>
                             ))}
                           </optgroup>
@@ -635,19 +573,16 @@ export function Basket({
                       </select>
                     </Field>
                     <Field
-                      label="تفاصيل إضافية للعنوان / أقرب نقطة دالّة (اختياري)"
+                      label="أقرب نقطة دالّة (اختياري)"
                       name="address_detail"
                       required={false}
                       maxLength={200}
-                      placeholder="المنطقة، الشارع، أو أقرب نقطة دالّة"
+                      defaultValue={saved.address_detail || ""}
+                      placeholder="المنطقة أو أقرب نقطة دالّة"
                     />
-                    <Field label="ملاحظات (اختياري)">
+                    <Field label="ملاحظات إضافية (اختياري)">
                       <textarea name="notes" maxLength={500} />
                     </Field>
-                    <small>
-                      يتم التحقق من العضوية وحماية حسابك تلقائياً عبر{" "}
-                      <b>رقم الهاتف + الرمز السري</b> في الخطوة التالية.
-                    </small>
                     {club && (
                       <Notice
                         ok={
@@ -662,8 +597,8 @@ export function Basket({
                         <div className="flex items-center gap-2">
                           <AlertTriangle size={18} />
                           <span>
-                            تنبيه: عضويتك غير مفعلة حالياً — سجّل دخولك برقمك
-                            ورمزك السري هنا قبل التأكيد للحصول على سعر العضو
+                            تنبيه: عضويتك غير مفعلة حالياً — اضغط بالأسفل وأدخل
+                            رقم هاتفك لتفعيل سعر العضو قبل التأكيد
                           </span>
                         </div>
                         {onOpenMember && (
@@ -673,7 +608,7 @@ export function Basket({
                             onClick={onOpenMember}
                           >
                             <IdCard />
-                            تسجيل دخول العضوية الآن
+                            تفعيل العضوية برقم الهاتف الآن
                           </button>
                         )}
                       </div>
@@ -683,21 +618,36 @@ export function Basket({
                 )}
                 <Notice error={error} />
                 {pausedHere && (
-                  <div role="alert" className="alert pause-banner stack gap-1">
+                  <div role="alert" className="alert pause-banner stack gap-2">
                     <strong>{pauseText}</strong>
                     {pauseDur && (
                       <small>مدة الإيقاف / موعد العودة: {pauseDur}</small>
                     )}
+                    {!settings.pause_member_registration &&
+                      !member &&
+                      onOpenMember && (
+                        <button
+                          type="button"
+                          className="outline"
+                          onClick={onOpenMember}
+                        >
+                          <IdCard />
+                          تسجيل العضويات الجديدة مفتوح — سجّل عضويتك الآن
+                        </button>
+                      )}
                   </div>
                 )}
-                <button className="primary" disabled={busy || pausedHere}>
+                <button
+                  className="primary big-cta"
+                  disabled={busy || pausedHere}
+                >
                   {busy
-                    ? "جارٍ التحقق…"
+                    ? "جارٍ تأكيد الطلب…"
                     : editing
                       ? "حفظ التعديلات"
                       : pausedHere
                         ? "استقبال الطلبات موقوف حالياً"
-                        : "تأكيد الطلب"}
+                        : "تأكيد الطلب الآن"}
                 </button>
                 {!editing && (
                   <button

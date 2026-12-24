@@ -5,8 +5,10 @@ import {
   ChevronDown,
   ChevronUp,
   ReceiptText,
+  Power,
+  SlidersHorizontal,
 } from "lucide-react";
-import { admin as sb, check, useRequest } from "./api";
+import { admin as sb, check, useAction, useRequest } from "./api";
 import { Busy, Notice } from "./ui";
 import { money } from "./utils/values";
 import { computePickupStats } from "./utils/pickupStats";
@@ -38,9 +40,16 @@ export async function fetchAllOrdersForHubs() {
   return all;
 }
 
-export default function PickupStats({ revision, onViewOrders }) {
+export default function PickupStats({
+  revision,
+  onViewOrders,
+  onManageCities,
+  reload,
+}) {
   const [period, setPeriod] = useState("all");
   const [expanded, setExpanded] = useState({});
+  const [ok, setOk] = useState("");
+  const { busy, run, error } = useAction();
 
   const req = useRequest(
     async () => {
@@ -60,6 +69,19 @@ export default function PickupStats({ revision, onViewOrders }) {
     { points: [], orders: [] },
   );
 
+  const hubStatusMap = useMemo(() => {
+    const map = new Map();
+    for (const p of req.value.points || []) {
+      const hub = String(p.hub_name || "").trim();
+      if (!hub) continue;
+      if (!map.has(hub)) map.set(hub, { total: 0, active: 0 });
+      const entry = map.get(hub);
+      entry.total += 1;
+      if (p.is_active) entry.active += 1;
+    }
+    return map;
+  }, [req.value.points]);
+
   const stats = useMemo(
     () => computePickupStats(req.value.orders, req.value.points, period),
     [req.value.orders, req.value.points, period],
@@ -71,6 +93,23 @@ export default function PickupStats({ revision, onViewOrders }) {
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
   }
 
+  const toggleHub = (hubName, nextActive) =>
+    run(async () => {
+      await check(
+        sb
+          .from("pickup_points")
+          .update({ is_active: nextActive })
+          .eq("hub_name", hubName),
+      );
+      setOk(
+        nextActive
+          ? `تم تفعيل نقطة استلام «${hubName}» ومدنها في المتجر`
+          : `تم إيقاف نقطة استلام «${hubName}» مؤقتاً وإخفاؤها من المتجر`,
+      );
+      req.refresh();
+      reload?.();
+    });
+
   return (
     <section className="panel stack pickup-stats-panel">
       <div className="bar flex-wrap">
@@ -78,21 +117,33 @@ export default function PickupStats({ revision, onViewOrders }) {
           <MapPin size={20} />
           <h2>إحصائيات نقاط الاستلام</h2>
         </div>
-        <div className="period-pills" role="group" aria-label="فلترة الفترة">
-          {PERIODS.map(([k, label]) => (
+        <div className="actions">
+          {onManageCities && (
             <button
-              key={k}
               type="button"
-              className={period === k ? "active" : ""}
-              onClick={() => setPeriod(k)}
+              className="outline"
+              onClick={onManageCities}
             >
-              {label}
+              <SlidersHorizontal size={16} />
+              إيقاف مدينة محددة
             </button>
-          ))}
+          )}
+          <div className="period-pills" role="group" aria-label="فلترة الفترة">
+            {PERIODS.map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                className={period === k ? "active" : ""}
+                onClick={() => setPeriod(k)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <Notice error={req.error} />
+      <Notice error={req.error || error} ok={ok} />
 
       {!req.loading && (
         <div className="hub-totals-bar">
@@ -122,19 +173,30 @@ export default function PickupStats({ revision, onViewOrders }) {
         <div className="hub-stats-grid">
           {cards.map((h) => {
             const isOpen = !!expanded[h.key];
+            const hs = hubStatusMap.get(h.key);
+            const anyActive = hs ? hs.active > 0 : true;
+            const pausedCities = hs ? hs.total - hs.active : 0;
             return (
               <article
                 key={h.key}
-                className={`hub-card ${h.isOther ? "hub-card-other" : ""}`}
+                className={`hub-card ${h.isOther ? "hub-card-other" : ""} ${!anyActive ? "hub-card-paused" : ""}`}
               >
                 <div className="hub-card-head">
                   <strong>
                     <MapPin size={16} />
                     {h.label}
                   </strong>
-                  <span className="badge good">
-                    الفعّالة: {h.activeCount}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    {!h.isOther && !anyActive && (
+                      <span className="badge rejected">موقوفة</span>
+                    )}
+                    {!h.isOther && anyActive && pausedCities > 0 && (
+                      <span className="badge pending">
+                        موقوف {pausedCities}
+                      </span>
+                    )}
+                    <span className="badge good">الفعّالة: {h.activeCount}</span>
+                  </div>
                 </div>
 
                 <div className="hub-metrics">
@@ -172,6 +234,22 @@ export default function PickupStats({ revision, onViewOrders }) {
                     المحجوز فقط ({h.reservedCount})
                   </button>
                 </div>
+
+                {!h.isOther && hs && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={
+                      anyActive
+                        ? "hub-power-btn danger"
+                        : "hub-power-btn primary"
+                    }
+                    onClick={toggleHub(h.key, !anyActive)}
+                  >
+                    <Power size={15} />
+                    {anyActive ? `إيقاف ${h.label} مؤقتاً` : `تفعيل ${h.label}`}
+                  </button>
+                )}
 
                 <button
                   type="button"
